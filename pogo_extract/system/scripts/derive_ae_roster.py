@@ -35,7 +35,12 @@ HINTS = {'dialga': 483, 'palkia': 484, 'dusk_mane': 800, 'dawn_wings': 800, 'nec
          # ('VmMoveTempEvolutionMegaXV0150PokemonMewtwo' -> 150); the live read now returns a bare MOVE_495 / MOVE_496,
          # so that source went blind and Mewtwo silently dropped out of the derived roster. The desc_key still reads
          # correctly, so it is the fallback. (Mewtwo is rarity keep-all, so nothing was ever at risk.)
-         'dynamic_punch_+': 150, 'future_sight_+': 150}
+         'dynamic_punch_+': 150, 'future_sight_+': 150,
+         # SILVALLY'S MULTI-ATTACK (2026-11-28, user: "this is fucking annoying to see over and over and you dont fix it."):
+         # the 11-25 game update added 18 effects MULTI_ATTACK_<TYPE> (move ids 597-614, desc_key
+         # 'multi_attack_adventure_effect_desc') -- Silvally's signature move, typed by its Memory. No client game master
+         # template lists the move yet, so source 3 cannot see it; Silvally 773 is in keep_config adventure_effect_pids.
+         'multi_attack': 773}
 
 
 def load_gm():
