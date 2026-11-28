@@ -1619,7 +1619,7 @@ def job_context(gm=None):
     plain one), the move names, the species whose gender is a look, and the legendary / mythical / Ultra Beast / Paradox roster."""
     global _JX
     if _JX is None:
-        import types, cpm_table, size_line, pvp_iv_rule as pv
+        import types, cpm_table, size_line, keep_config, pvp_iv_rule as pv
         from references import LEGENDARY_IDS, MYTHICAL_IDS, ULTRA_BEAST_IDS, PARADOX_IDS
         import detect_legacy
         ld = lambda *p: json.load(open(os.path.join(ROOT, *p), encoding='utf-8'))
@@ -1653,7 +1653,9 @@ def job_context(gm=None):
             pvid=pv.pvid, chain=pv.chain_stage_ranks, maxcp=lambda st: pv.maxcp(st, bs),
             fits=lambda r, st, cap: pv.fits(r, st, cap, bs), margin=pv.VIABILITY_MARGIN, cpm=cpm_table.CPM,
             caps=(cpm_table.LL_CAP, cpm_table.GL_CAP, cpm_table.UL_CAP), l50=cpm_table.LEVEL_50_IDX,
-            points=size_line.showcase_points)
+            points=size_line.showcase_points,
+            # the everyday showcase cut-off the XXL keep uses (keep_config showcase_weights, 1,075 since 2026-11-28)
+            xxl_bar=max(keep_config.showcase_weights()['min_points'], keep_config.showcase_weights()['cutoff_points']))
     return _JX
 
 
@@ -1744,7 +1746,7 @@ def _job_contrib(r, X):
             p = X.points(r)                              # the copy AS IT IS: a projection scored 49 points over the real one
         except Exception:
             p = None
-        if p is not None and p >= 1050:                  # one showcase entry per evolution line (11-11 "X1" / "X3")
+        if p is not None and p >= X.xxl_bar:             # one showcase entry per evolution line (11-11 "X1" / "X3")
             mx.append(('trophies', ('xxl', X.family.get(own, own)), p))
     el = X.elite.get(own)
     if el and any(X.moves.get(m) in el for m in (r['move1'], r['move2'], r['move3']) if m):
@@ -2295,7 +2297,7 @@ def _job_selftest():
         lists={lg: (frozenset({'raichu'}), frozenset({'raichu', 'pikachu'}), frozenset({'raichu', 'pikachu'})) for lg in ('gl', 'ul', 'ml')},
         moves={}, gender_look=set(), dex={}, family={'pikachu': 'pikachu', 'raichu': 'pikachu', 'eevee': 'eevee'}, elite={},
         normal=set(), roster=set(), mythical=frozenset(), pvid=lambda n, f: n.lower(), chain=_pv.chain_stage_ranks,
-        maxcp=lambda st: 3000, fits=lambda r, st, cap: (r['cp'] or 0) <= cap, margin=-101, cpm=cpm_table.CPM, points=lambda r: None,
+        maxcp=lambda st: 3000, fits=lambda r, st, cap: (r['cp'] or 0) <= cap, margin=-101, cpm=cpm_table.CPM, points=lambda r: None, xxl_bar=1050,
         caps=(cpm_table.LL_CAP, cpm_table.GL_CAP, cpm_table.UL_CAP), l50=cpm_table.LEVEL_50_IDX)
 
     def mk(uid, sp, pid, ivs, **kw):
