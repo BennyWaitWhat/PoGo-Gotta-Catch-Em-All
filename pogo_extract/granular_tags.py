@@ -154,7 +154,9 @@ LEAGUES = (('gl', GL_CAP, 'GL'), ('ul', UL_CAP, 'UL'))
 # IV to L50, so its hundo ranks "#1" -- true, printed by Pokemod, and useless (UL Rank 1 sat on 352 mons, 89% hundos).
 # 'Best GL' / 'Best UL' were RETIRED 2026-09-09 as labels that decided nothing; since 2026-09-23 they label a KEEP
 # rule (keep_policy 15d, reasons pvp_best_gl / pvp_best_ul) and are emitted from SIMPLE, not re-derived here.
-LEAGUE_TAG_FMTS = ('%s Rank 1-5',)   # own stage (Rank 1 + 2-5 merged 2026-09-23: "call it 1-5 rank"); + can still evolve: NO_EVOLVE
+LEAGUE_TAG_FMTS = ('%s Rank 1-5', '%s #1')   # own stage (Rank 1 + 2-5 merged 2026-09-23: "call it 1-5 rank"); + can still evolve: NO_EVOLVE
+# '%s #1' (2026-11-28, user: "im confused which tags only have my ranked #1 in gl and ul?", offered 'GL #1' / 'UL #1': "yes,
+# then cull."): the members of '%s Rank 1-5' whose own stage is #1 -- the same gate, the same copies left out. Labels only.
 
 # 'Location Card' RETIRED 2026-09-09 (same day it was merged): the native Location Background + Special Background
 # chips list every holder (54 + 239 = 293 = the DB count).
@@ -977,6 +979,8 @@ def build(rows, pile, reasons):
             own, _evo = own_and_evo_rank(r, league, viable=_viable, cap=cap)
             if own is not None and own <= 5:
                 T[LEAGUE_TAG_FMTS[0] % lbl].add(r['uid_hex'])
+                if own == 1:
+                    T[LEAGUE_TAG_FMTS[1] % lbl].add(r['uid_hex'])     # 'GL #1' / 'UL #1' (2026-11-28)
                 if can_still_evolve(r):
                     _own5_evo.add(r['uid_hex'])
 
@@ -1025,7 +1029,8 @@ def build(rows, pile, reasons):
     # ... nor an own-stage rank chip (2026-11-16): under rules.pvp_top_half an own-stage top 5 OUTSIDE pvpoke's top half is no
     # PvP asset, so it may be the copy told to evolve -- its chip would ride along onto a stage where it is false
     for _lg, _cap, _lbl in LEAGUES:
-        T[LEAGUE_TAG_FMTS[0] % _lbl] -= set(LAST_ADVICE)
+        for _fmt in LEAGUE_TAG_FMTS:                  # the #1 chip too (2026-11-28)
+            T[_fmt % _lbl] -= set(LAST_ADVICE)
     # LEGACY MOVES IS A FACT, NOT A KEEP REASON (2026-09-17). The legacy keep axis is now capped (best 10 per species,
     # user "Best 10"), so a copy past the cap that another axis keeps (shiny, dex copy ...) lost its 'legacy' reason --
     # but it still HAS legacy moves, and a label must be true for the mon on screen. Tag every kept legacy mover.

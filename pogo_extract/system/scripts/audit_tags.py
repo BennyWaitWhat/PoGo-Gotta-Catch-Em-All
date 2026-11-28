@@ -52,8 +52,8 @@ LABEL = [('Legacy Moves', 'Legacy_Moves.txt', 'legacy'),      # 'Event' retired 
 _EVF = ['Evolve_to_Mid.txt', 'Evolve_to_Final.txt', 'Evolve_Needs_Item.txt', 'Evolve_Needs_Task.txt']   # ONE evolve tag per copy (2026-11-15)
 # (2026-11-16) PvP 1-5 No Evolve left the lists: it is an own-stage top 5 now, inside the Rank file, and it named the other
 # league's rank for a copy ranked in only one. A keeper that ranks 1-5 only as a later stage carries no chip: _later_only.
-RANKED = [('gl_iv', 'GL rank tags', ['GL_Rank_1-5.txt', 'My_Best_GL.txt'] + _EVF),   # 2026-09-30
-          ('ul_iv', 'UL rank tags', ['UL_Rank_1-5.txt', 'My_Best_UL.txt'] + _EVF)]
+RANKED = [('gl_iv', 'GL rank tags', ['GL_#1.txt', 'GL_Rank_1-5.txt', 'My_Best_GL.txt'] + _EVF),   # 2026-09-30; #1 2026-11-28
+          ('ul_iv', 'UL rank tags', ['UL_#1.txt', 'UL_Rank_1-5.txt', 'My_Best_UL.txt'] + _EVF)]
 
 print("=== TAG AUDIT (keep_policy reason <-> build_tagsets file) ===")
 # Best ML = the pvp_best_ml reason MINUS hundos (user 2026-09-23: the chip skips a hundo, the keep does not) and MINUS

@@ -221,6 +221,8 @@ check('Shiny - Only One', 'shiny, and the only shiny of its LOOK you are keeping
 for lg, cap in (('GL', GL_CAP), ('UL', UL_CAP)):
     check('%s Rank 1-5' % lg, 'rank 1-5 AS IT IS NOW, and its CP lets it enter the league',
           lambda r, lg=lg, cap=cap: usable_rank(r, lg.lower(), cap, True) is not None)
+    check('%s #1' % lg, 'rank #1 AS IT IS NOW (the overlay\'s number), and its CP lets it enter the league',   # 2026-11-28
+          lambda r, lg=lg, cap=cap: usable_rank(r, lg.lower(), cap, True) == 1)
 # ONE TAG FOR BOTH LEAGUES (2026-11-15; '<league> 1-5 No Evolve' until then): the same claim, true in Great or Ultra League
 # ABOUT THE COPY AS IT IS (2026-11-16, user: "the pokemon in "pvp no evolve" tag make no fucking sense"): it was a LATER
 # stage's rank; now the overlay's own number (rank 1-5 as it is, CP inside the cap) on a copy that can still evolve
