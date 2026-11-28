@@ -33,6 +33,7 @@ from pvp_iv_rule import pvid, maxcp, GL_CAP, UL_CAP, VIABILITY_MARGIN
 # made 47 of 49 members false on the overlay.
 NO_EVO = gt.NO_EVOLVE
 TAGS = {'GL Rank 1-5': ('gl', 1, 5, 'own'), 'UL Rank 1-5': ('ul', 1, 5, 'own'),          # merged 2026-09-23
+        'GL #1': ('gl', 1, 1, 'own'), 'UL #1': ('ul', 1, 1, 'own'),                      # only the #1s (2026-11-28)
         NO_EVO + ' (GL)': ('gl', 1, 5, 'ne'), NO_EVO + ' (UL)': ('ul', 1, 5, 'ne')}
 CAP = {'gl': GL_CAP, 'ul': UL_CAP}
 

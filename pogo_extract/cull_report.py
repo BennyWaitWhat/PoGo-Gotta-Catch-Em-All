@@ -127,6 +127,7 @@ def _open_snapshot(path):
 TAG_REASON = {'My Best GL': 'pvp_best_gl', 'My Best UL': 'pvp_best_ul', 'My Best ML': 'pvp_best_ml',   # the names since 2026-11-18
               'Best GL': 'pvp_best_gl', 'Best UL': 'pvp_best_ul', 'Best ML': 'pvp_best_ml', 'XXL': 'xxl',
               'Legacy Moves': 'legacy', 'Shiny - Only One': 'shiny', 'Nundo': 'nundo',
+              'GL #1': 'pvp_rank', 'UL #1': 'pvp_rank',   # 2026-11-28
               'GL Rank 1-5': 'pvp_rank', 'UL Rank 1-5': 'pvp_rank', 'GL 1-5 No Evolve': 'pvp_rank', 'UL 1-5 No Evolve': 'pvp_rank',
               'PvP 1-5 No Evolve': 'pvp_rank'}   # one tag for both leagues since 2026-11-15; the old names read older walks
 

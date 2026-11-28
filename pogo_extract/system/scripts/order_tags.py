@@ -32,6 +32,7 @@ ORDER = [
     # top under transfer and favorite."). They were not listed, so the phone showed them below every other tag. Cheapest
     # first, the order he fills them in (game_opportunities.HUNDO_TAGS). Still unmanaged: prune and retire never touch them
     'Hundo Under 500', 'Hundo 501-1500', 'Hundo 1501-2500', 'Hundo Max Out',
+    'GL #1', 'UL #1',                  # only your #1s (user 2026-11-28: "yes, then cull."), then the 1-5s they sit in
     'GL Rank 1-5', 'UL Rank 1-5', 'PvP 1-5 No Evolve', 'My Best GL', 'My Best UL', 'My Best ML', '0-15-15',
     'Hundo', 'Nundo', 'XXL', 'Shiny - Only One', 'Legacy Moves', 'Adventure Effect', 'Ultra Beast',
     'Never Cull', 'Traded by E+F', 'Variant #1', 'Variant #2', 'Variant #3', 'Variant #4+',
