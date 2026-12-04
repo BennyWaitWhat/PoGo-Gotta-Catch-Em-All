@@ -76,6 +76,12 @@ import java.util.TimeZone;
  * options right under it: Catch + Spin (the one-tap button, the two switches, High stardust only, Berries, Transfer on
  * Catch, then Perfect Throw and Tap to Move), Gym Battle (its mode), Rocket Battle (its five options), the two actions.
  * A layout change only: no verb, no flag file, no tap handler and nothing in Logic changed.
+ * 1.13: the stealth theme (Benny 2026-12-04, on seeing 1.12: "i hate the theme, make it look like a stealth color coded
+ * thing cmon, FANG style"). Black on black with hairlines instead of blue-grey cards; no yellow anywhere; ONE COLOUR PER
+ * SYSTEM -- the catcher green, Gym Battle blue, Rocket Battle purple, the app's own alerts silver -- and a colour only
+ * ever means "this is on / this is chosen" or a state (amber = wait or look here, red = wrong). A switch that is on
+ * wears its system's colour (tile, toggle, status), and so does the chosen segment of every option of that system, so
+ * a card says whose it is even while its switch is off. Colours only: nothing moved, no verb, file or decision changed.
  *
  * The page answers "is it working?" first (the header and one status card), then has one card per feature: its switch
  * is a tile you tap anywhere, its own options sit right under it; then the two one-off actions and the alerts. Three
@@ -1028,7 +1034,7 @@ final class Logic {
 /** The whole screen. Builds the views, reads the phone's files every 4 s, sends the taps. */
 final class Screen {
     static final String TAG = "AutoCatcher";
-    static final String VERSION = "1.12";
+    static final String VERSION = "1.13";
 
     /** What the screen needs from the window it lives in (RenderProbe, which draws it off screen, passes a stand-in
      *  that only answers the question). */
@@ -1040,12 +1046,44 @@ final class Screen {
         void startStatus();
     }
 
-    // The palette of the sketch Benny approved (2026-11-18).
-    static final int BG = 0xff0e1116, CARD = 0xff171c24, CARD_ON = 0xff12301f, LINE = 0xff262d38,
-                     TEXT = 0xffe6edf3, DIMC = 0xff7d8a9b, FAINT = 0xff3a4350, YELLOW = 0xffffcb05, GREEN = 0xff3ad29f,
-                     AMBER = 0xffe3b341, RED = 0xfff85149, BLUE = 0xff1f6feb, INK = 0xff0e1116,
-                     AMBER_FILL = 0xff2a2412,
-                     WELL = BG;   // 1.12: the fill of what is set into a card (a switch tile that is off, an option bar)
+    // The stealth palette (1.13; Benny 2026-12-04: "a stealth color coded thing ... FANG style"). Until 1.12: blue-grey
+    // cards, PoGo yellow for every chosen option, green for every switch (the sketch he approved 2026-11-18).
+    // Surfaces, darkest first: the page, a card, what is set into a card (a tile that is off, an option bar, a quiet
+    // button). Each is told from the one under it by a hairline, not by brightness.
+    static final int BG = 0xff000000, CARD = 0xff0b0b0d, LINE = 0xff1f1f24, WELL = 0xff141417, WELL_LINE = 0xff26262c,
+                     TEXT = 0xfff5f5f7, DIMC = 0xff8e8e93, FAINT = 0xff3a3a3f, INK = 0xff000000;
+    // ONE COLOUR PER SYSTEM. A colour never decorates: it says "this is on / this is chosen" in the colour of the
+    // system it belongs to, or it is a state.
+    static final int GREEN = 0xff30d158,     // the catcher: Catch, Spin, their options, Perfect Throw, Tap to Move; "good"
+                     BLUE = 0xff2e96ff,      // Gym Battle
+                     PURPLE = 0xffbf5af2,    // Rocket Battle (the shadow aura)
+                     SILVER = 0xffd1d1d6,    // the app's own things: Alerts, the help
+                     AMBER = 0xffffb020,     // a state: wait / look here
+                     RED = 0xffff453a;       // a state: wrong
+    static final int YELLOW = 0xffffcb05;    // the status notification's own colour (StatusService); nothing on the screen
+
+    /** a mixed into b, opaque: k = 1 is all a, k = 0 is all b. */
+    static int mix(int a, int b, float k) {
+        int r = Math.round(((a >> 16) & 255) * k + ((b >> 16) & 255) * (1 - k));
+        int g = Math.round(((a >> 8) & 255) * k + ((b >> 8) & 255) * (1 - k));
+        int bl = Math.round((a & 255) * k + (b & 255) * (1 - k));
+        return 0xff000000 | (r << 16) | (g << 8) | bl;
+    }
+
+    /** A system colour as a surface: mostly the well, a little of the colour. */
+    static int tint(int accent) {
+        return mix(accent, WELL, 0.17f);
+    }
+
+    /** ... as the hairline around that surface. */
+    static int edge(int accent) {
+        return mix(accent, WELL, 0.55f);
+    }
+
+    /** ... as small text on that surface: a little lighter, so blue and purple read as well as green does. */
+    static int ink(int accent) {
+        return mix(0xffffffff, accent, 0.22f);
+    }
 
     static final String HOME = "/data/data/com.termux/files/home/pogo";
     static final String CTL = HOME + "/catcher_ctl.sh";
@@ -1154,6 +1192,7 @@ final class Screen {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF track = new RectF();
         private boolean on;
+        int accent = GREEN;      // 1.13: the colour of the system it switches
 
         Toggle(Context c) {
             super(c);
@@ -1170,9 +1209,9 @@ final class Screen {
         protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight();
             track.set(0, 0, w, h);
-            paint.setColor(on ? GREEN : 0xff2b3340);
+            paint.setColor(on ? accent : 0xff2a2a2f);
             c.drawRoundRect(track, h / 2f, h / 2f, paint);
-            paint.setColor(on ? 0xffffffff : DIMC);
+            paint.setColor(on ? (accent == SILVER ? INK : 0xffffffff) : DIMC);   // a white knob would vanish on silver
             c.drawCircle(on ? w - h / 2f : h / 2f, h / 2f, h / 2f - h * 0.15f, paint);
         }
     }
@@ -1185,6 +1224,7 @@ final class Screen {
         Toggle toggle;
         TextView status;
         boolean inset;           // 1.12: set into a card -- off = the well's fill, the smaller corners
+        int accent = GREEN;      // 1.13: the colour of its system (see system())
         int painted = -1;
     }
 
@@ -1332,9 +1372,11 @@ final class Screen {
         // ---- Gym Battle, its mode right under it (1.8; Benny 2026-11-19: "make an option to gym mode in order vs one by one")
         LinearLayout gymCard = card();
         gymTile = tile("Gym Battle", gymF, "gym-on", "gym-off", "", "", 3);
+        system(gymTile, BLUE);
         gymCard.addView(gymTile.box, lp(MATCH, WRAP, 0, 0));
         gymCard.addView(label("MODE", null), labelLp());
         gymModeBar = new Bar(gymModeF, new String[][]{{"In order", "0", "gym-order"}, {"One by one", "1", "gym-onebyone"}});
+        gymModeBar.accent = BLUE;
         gymCard.addView(gymModeBar.view, lp(MATCH, WRAP, 0, 0));
         gymCard.addView(gymModeBar.note, noteLp());
         gymModeHint = text("", 12, DIMC, false);     // what the lit choice does
@@ -1345,6 +1387,7 @@ final class Screen {
         // the autocatcher app. with options")
         LinearLayout rocketCard = card();
         rocketTile = tile("Rocket Battle", rocketF, "rocket-on", "rocket-off", "", "", 4);
+        system(rocketTile, PURPLE);
         rocketCard.addView(rocketTile.box, lp(MATCH, WRAP, 0, 0));
         rocketCard.addView(rocketOptions(), lp(MATCH, WRAP, 0, 0));
         content.addView(rocketCard, lp(MATCH, WRAP, 12, 0));
@@ -1357,6 +1400,7 @@ final class Screen {
         // App 1.4: the alerts of the status notification (StatusService) can be switched off here. A tile of its own:
         // it belongs to no feature above.
         alertsTile = plainTile("Alerts", 4, false);
+        system(alertsTile, SILVER);
         alertsTile.box.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 tick(v);
@@ -1527,8 +1571,9 @@ final class Screen {
                 if (spPainted != star) {
                     spPainted = star;
                     spChip.setText(star == 1 ? "Star Piece ON" : "Star Piece OFF");
-                    spChip.setTextColor(star == 1 ? GREEN : AMBER);
-                    spChip.setBackground(outlined(star == 1 ? CARD_ON : AMBER_FILL, star == 1 ? GREEN : AMBER, 12));
+                    int chip = star == 1 ? GREEN : AMBER;
+                    spChip.setTextColor(ink(chip));
+                    spChip.setBackground(outlined(tint(chip), edge(chip), 12));
                 }
             }
         }
@@ -1567,7 +1612,7 @@ final class Screen {
         int look = r[1].equals("1") ? 1 : 0;
         if (resetPainted != look) {
             resetPainted = look;
-            resetBtn.setBackground(look == 1 ? tappable(AMBER_FILL, AMBER, 10, 1f) : tappable(CARD, LINE, 10, 1f));
+            resetBtn.setBackground(look == 1 ? tappable(tint(AMBER), edge(AMBER), 10, 1f) : tappable(WELL, WELL_LINE, 10, 1f));
             resetBtn.setTextColor(look == 1 ? AMBER : TEXT);
         }
         enable(resetBtn, r[2].equals("1"));
@@ -1628,11 +1673,13 @@ final class Screen {
         if (t.painted != (on ? 1 : 0)) {
             t.painted = on ? 1 : 0;
             float r = t.inset ? 12 : 20;         // 1.12: set into a card = the well's fill and the smaller corners
-            t.box.setBackground(on ? tappable(CARD_ON, GREEN, r, 1.5f) : tappable(t.inset ? WELL : CARD, LINE, r, 1f));
+            t.box.setBackground(on ? tappable(tint(t.accent), edge(t.accent), r, 1f)   // 1.13: on = its system's colour
+                                   : tappable(t.inset ? WELL : CARD, t.inset ? WELL_LINE : LINE, r, 1f));
             t.toggle.set(on);
         }
         String rest;
-        int restColor = on ? GREEN : DIMC;
+        int acc = ink(t.accent);
+        int restColor = on ? acc : DIMC;
         if (f.applying()) {
             rest = "applying...";
             restColor = AMBER;
@@ -1644,20 +1691,20 @@ final class Screen {
             long tapAgo = gymTapMs > 0 ? Math.max(0, s.now - gymTapMs) : -1;
             String[] g = Logic.gym(on, s.gym, gAge, tapAgo);
             rest = g[0];
-            restColor = color(Integer.parseInt(g[1]));
+            restColor = toneOf(Integer.parseInt(g[1]), acc);
         } else if (t == rocketTile) {
             long kAge = s.rocketMs > 0 ? Math.max(0, s.now - s.rocketMs) : -1;
             long kTap = rocketTapMs > 0 ? Math.max(0, s.now - rocketTapMs) : -1;
             String[] k = Logic.rocket(on, s.rocket, kAge, kTap);
             rest = k[0];
-            restColor = color(Integer.parseInt(k[1]));
+            restColor = toneOf(Integer.parseInt(k[1]), acc);
         } else if (t == catchTile && on) {   // what the catcher itself reports: everything, or high stardust only
             long ageMs = s.stateMs > 0 ? Math.max(0, s.now - s.stateMs) : -1;
             rest = Logic.catchLine(s.state, ageMs >= 0 && ageMs <= Logic.STATE_STALE_MS);
         } else {
             rest = on ? t.onText : t.offText;
         }
-        t.status.setText(two(on ? "ON" : "off", on ? GREEN : DIMC, rest, restColor));
+        t.status.setText(two(on ? "ON" : "off", on ? acc : DIMC, rest, restColor));
     }
 
     /** Start / Stop Catch + Spin: its words and whether it may be tapped come from Logic.both. Green and filled while
@@ -1668,7 +1715,7 @@ final class Screen {
         boolean start = b[3].equals("1");
         if (bothPainted != (start ? 1 : 0)) {
             bothPainted = start ? 1 : 0;
-            bothBtn.setBackground(start ? tappable(GREEN, 0, 12, 0f) : tappable(WELL, LINE, 12, 1f));
+            bothBtn.setBackground(start ? tappable(GREEN, 0, 12, 0f) : tappable(WELL, WELL_LINE, 12, 1f));
             bothBtn.setTextColor(start ? INK : TEXT);
         }
         if (!b[0].contentEquals(bothBtn.getText())) bothBtn.setText(b[0]);
@@ -1723,8 +1770,8 @@ final class Screen {
         if (tocDryPainted != dry) {
             tocDryPainted = dry;
             tocDry.setText(dry == 1 ? "Dry run: on" : "Dry run: off");
-            tocDry.setTextColor(dry == 1 ? AMBER : DIMC);
-            tocDry.setBackground(tappable(dry == 1 ? AMBER_FILL : Color.TRANSPARENT, dry == 1 ? AMBER : LINE, 14, 1f));
+            tocDry.setTextColor(dry == 1 ? ink(AMBER) : DIMC);
+            tocDry.setBackground(tappable(dry == 1 ? tint(AMBER) : Color.TRANSPARENT, dry == 1 ? edge(AMBER) : WELL_LINE, 14, 1f));
         }
         // Not set up = no settings file on the phone: nothing reads the card, so it must not look like it works. It
         // folds down to the one line that says so.
@@ -1745,16 +1792,16 @@ final class Screen {
         int look = !allowed ? 2 : on ? 1 : 0;
         if (alertsTile.painted != look) {
             alertsTile.painted = look;
-            alertsTile.box.setBackground(look == 1 ? tappable(CARD_ON, GREEN, 20, 1.5f)
-                                       : look == 2 ? tappable(CARD, AMBER, 20, 1.5f) : tappable(CARD, LINE, 20, 1f));
+            alertsTile.box.setBackground(look == 1 ? tappable(tint(SILVER), edge(SILVER), 20, 1f)
+                                       : look == 2 ? tappable(CARD, edge(AMBER), 20, 1f) : tappable(CARD, LINE, 20, 1f));
             alertsTile.toggle.set(look == 1);
         }
         if (look == 2)
             alertsTile.status.setText(two("NOT ALLOWED YET", AMBER,
                     "Android has to allow this app's notifications first. Tap here to allow them.", AMBER));
         else if (look == 1)
-            alertsTile.status.setText(two("ON", GREEN,
-                    "a banner with sound when catching stops, the Star Piece runs out, or a gym / Rocket run stops", GREEN));
+            alertsTile.status.setText(two("ON", SILVER,
+                    "a banner with sound when catching stops, the Star Piece runs out, or a gym / Rocket run stops", DIMC));
         else
             alertsTile.status.setText(two("off", DIMC, "no banner, no sound. The status in the notification shade stays.", DIMC));
     }
@@ -1976,7 +2023,7 @@ final class Screen {
 
     private View header() {
         LinearLayout h = row();
-        h.addView(text("PoGo Auto", 22, YELLOW, true), new LinearLayout.LayoutParams(0, WRAP, 1f));
+        h.addView(text("PoGo Auto", 22, TEXT, true), new LinearLayout.LayoutParams(0, WRAP, 1f));
         headDot = oval(FAINT);
         View dot = new View(ctx);
         dot.setBackground(headDot);
@@ -2130,6 +2177,16 @@ final class Screen {
         return t;
     }
 
+    /** 1.13: this tile belongs to that system -- its switch, its tint and its status wear the system's colour. */
+    private void system(Tile t, int accent) {
+        t.accent = accent;
+        t.toggle.accent = accent;
+    }
+
+    /** A status tone as a colour, on a tile: "good" is the tile's own system colour, the states stay amber and red. */
+    private int toneOf(int tone, int good) {
+        return tone == Logic.GOOD ? good : color(tone);
+    }
     /** The views of a switch tile: its name top-left, a switch top-right, one status line at the bottom. Whoever makes
      *  it gives it its tap. inset = it is set into a card (every switch tile), not standing alone (Alerts). */
     private Tile plainTile(String name, int statusLines, boolean inset) {
@@ -2180,7 +2237,7 @@ final class Screen {
     }
 
     /** A segmented bar bound to one flag file (an option in a card): one rounded bar, equal segments, the chosen one
-     *  filled yellow. It shows what the file really holds, so a value that is none of the segments lights none. Under
+     *  tinted in its system's colour (until 1.12: filled yellow). It shows what the file really holds, so a value that is none of the segments lights none. Under
      *  it sits a note that only shows while a tap is being applied or when it did not take. */
     private final class Bar {
         final Flag flag;
@@ -2189,13 +2246,14 @@ final class Screen {
         private final TextView[] btns;
         private final String[] vals;
         private String painted;
+        int accent = GREEN;      // 1.13: the colour of the system it belongs to (set before the first paint)
 
         Bar(Flag f, String[][] opts) {   // {the segment's label, the file value it stands for, its control verb}
             flag = f;
             view = new LinearLayout(ctx);
             view.setOrientation(LinearLayout.HORIZONTAL);
             view.setPadding(dp(4), dp(4), dp(4), dp(4));
-            view.setBackground(rounded(WELL, LINE, 12, 1f));
+            view.setBackground(rounded(WELL, WELL_LINE, 12, 1f));
             btns = new TextView[opts.length];
             vals = new String[opts.length];
             for (int i = 0; i < opts.length; i++) {
@@ -2224,8 +2282,9 @@ final class Screen {
                 painted = sel;
                 for (int i = 0; i < btns.length; i++) {
                     boolean on = vals[i].equals(sel);
-                    btns[i].setBackground(on ? rounded(YELLOW, 0, 8, 0f) : tappable(Color.TRANSPARENT, 0, 8, 0f));
-                    btns[i].setTextColor(on ? INK : DIMC);
+                    btns[i].setBackground(on ? rounded(mix(accent, WELL, 0.30f), edge(accent), 8, 1f)   // 1.13: its system's colour
+                                             : tappable(Color.TRANSPARENT, 0, 8, 0f));
+                    btns[i].setTextColor(on ? TEXT : DIMC);
                 }
             }
             if (flag.applying()) {
@@ -2251,7 +2310,7 @@ final class Screen {
         rocketSum = text("", 12, DIMC, false);
         rocketSum.setMaxLines(3);
         head.addView(rocketSum, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        rocketFold = text("options", 12.5f, YELLOW, true);
+        rocketFold = text("options", 12.5f, ink(PURPLE), true);
         rocketFold.setPadding(dp(12), dp(4), dp(2), dp(4));
         head.addView(rocketFold);
         head.setClickable(true);
@@ -2289,6 +2348,7 @@ final class Screen {
 
     /** One Rocket option into the fold: its label, its bar, the applying / did-not-take note, and the hint (returned). */
     private TextView rocketBar(String name, Bar bar) {
+        bar.accent = PURPLE;
         rocketBox.addView(label(name, null), labelLp());
         rocketBox.addView(bar.view, lp(MATCH, WRAP, 0, 0));
         rocketBox.addView(bar.note, noteLp());
@@ -2369,7 +2429,7 @@ final class Screen {
     private TextView stepBtn(String label, final int delta) {
         TextView b = centred(text(label, 17, TEXT, true));
         b.setIncludeFontPadding(false);
-        b.setBackground(tappable(0xff1f2630, LINE, 12, 1f));
+        b.setBackground(tappable(mix(0xffffffff, WELL, 0.07f), WELL_LINE, 12, 1f));
         b.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 int iv = tocNow("minIvPercent", 80) + delta;
@@ -2424,8 +2484,8 @@ final class Screen {
     }
 
     private TextView button(String label) {
-        TextView b = centred(text(label, 14.5f, 0xffffffff, true));
-        b.setBackground(tappable(BLUE, 0, 12, 0f));
+        TextView b = centred(text(label, 14.5f, TEXT, true));
+        b.setBackground(tappable(mix(0xffffffff, WELL, 0.07f), WELL_LINE, 12, 1f));   // 1.13: a quiet button, not a blue one (blue is Gym Battle)
         b.setClickable(true);
         return b;
     }
@@ -2445,7 +2505,7 @@ final class Screen {
         LinearLayout bar = row();
         bar.setPadding(dp(2), dp(10), dp(2), dp(10));
         bar.addView(text("What each switch does", 13, DIMC, true), new LinearLayout.LayoutParams(0, WRAP, 1f));
-        helpOpen = text("show", 12.5f, YELLOW, false);
+        helpOpen = text("show", 12.5f, SILVER, false);
         bar.addView(helpOpen);
         bar.setClickable(true);
         bar.setOnClickListener(new View.OnClickListener() {
