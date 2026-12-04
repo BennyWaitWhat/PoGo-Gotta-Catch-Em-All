@@ -418,7 +418,7 @@ function monInfo(ps) {   /* the PokemonProto behind a BattlePokemonState: id, de
 }
 var OPP_OBJ = '', BPP = {}, DFORM = {}, BTXT = {}, BTOLD = '';
 var DLG = {at: 0, n: 0}, FA = {at: 0, gap: 0, n: 0, miss: 0, gain: 0, lastInc: 0, period: 0, route: 'pressrel', since: 0, told: '', failed: {},
-          ri: 0, fightMs: 0, lastTick: 0, triesOnRoute: 0, holdAt: 0, holding: false, landedRoute: '', flags: ''}, SWAPQ = null, SWAPQ_AT = 0, KD = 1;
+          ri: 0, fightMs: 0, lastTick: 0, triesOnRoute: 0, holdAt: 0, holding: false, landedRoute: '', flags: ''}, SWAPQ = null, KD = 1;
 var FA_ROUTES = ['pressrel', 'onpressed', 'hold', 'tap'], DIAG = false, DIAG_DONE = false, CALC = null, CH_T = 5000, ITEMS = {frag: -1, radar: -1, sradar: -1, at: 0}, IT_AT = 0;
 var BUDLAST = true, DOFF = {form: -1, alignment: -1}, ROST = {want: false, nodes: null, i: 0, rows: [], n: 0}, ROST_MINCP = 1500;
 function delegNames(d) {   /* who listens to a gesture's invoker: target class + method name (the delegate's own fields) */
@@ -601,38 +601,42 @@ function effText(d) {   /* the button's own effectiveness label ("SUPER EFFECTIV
 function pickTick(bs, now) {   /* Benny 12-04: "when my pokemon is defeated, you need to select the next pokemon faster" -- the game's own prompt was left to count down (13 s per faint, 3 of 3); now the wanted reserve's own button gets its Swap() */
   var q = B.pick; if (!q) return;
   if (!M.swapBtn) { B.pick = null; return; }
-  if (ALLY.obj !== q.obj && ALLY.hp > 0) { say('pick', 'the next Pokemon is out ' + ((now - q.at) / 1000).toFixed(1) + ' s after the faint (' + (q.n ? q.n + ' in-game pick' + (q.n > 1 ? 's' : '') : 'the game sent it') + ')'); B.pick = null; return; }
+  if (ALLY.obj !== q.obj && ALLY.hp > 0) { say('pick', 'the next Pokemon is out ' + ((now - q.at) / 1000).toFixed(1) + ' s after the faint (' + (q.n ? q.n + ' in-game pick' + (q.n > 1 ? 's' : '') + ', the last on the ' + q.src + ' button' : 'the game sent it') + ')'); B.pick = null; return; }
   if (now - q.at > 12000) { say('pick', 'no pick took in 12 s -- the game sends one in by itself'); B.pick = null; return; }
   if (now - q.at < 500 || now - q.last < 700) return;   /* the faint plays first; one try per 700 ms */
   if (!q.cps && now - q.at < 1500) return;              /* the host's order (the best counter first) is on its way */
   if (q.cps && !q.cps.length) { say('pick', 'no reserve is alive -- nothing to send in'); B.pick = null; return; }
-  var gui = battleGui(bs), btns = [], src = 'prompt';
+  var gui = battleGui(bs), btns = [], open = -1;
   if ((!B.pw || B.pw.isNull()) && now - (B.pwTry || 0) > 700) {   /* the game's own 'choose the next one' prompt: looked up once per battle */
     B.pwTry = now; var pwl = []; if (!gui.isNull()) findAll(gui, 'CombatVNextSwapPromptWidget', 4, {}, pwl, 1); B.pw = pwl.length ? pwl[0] : NULL; }
-  if (B.pw && !B.pw.isNull()) {
+  var hasPw = !!B.pw && !B.pw.isNull();
+  if (hasPw) {
     if (O.spOpen === undefined) O.spOpen = fieldBy(OGC(B.pw), function (n, t) { return n === '<IsOpen>k__BackingField' && /Boolean$/.test(t); });
-    if (O.spOpen >= 0 && !B.pw.add(O.spOpen).readU8() && now - q.at < 3500) return;   /* the prompt is not open yet (after 3.5 s it is tried anyway) */
-    findAll(B.pw, 'SwapButtonVNext', 3, {}, btns, 6);
+    open = O.spOpen >= 0 ? B.pw.add(O.spOpen).readU8() : -1;
+    if (open === 0 && now - q.at < 3500) return;   /* the prompt is not open yet (after 3.5 s it is tried anyway) */
+    var pb = []; findAll(B.pw, 'SwapButtonVNext', 3, {}, pb, 6); pb.forEach(function (b) { btns.push({b: b, src: 'prompt'}); });
   }
-  if (!btns.length) { src = 'any'; if (!gui.isNull()) findAll(gui, 'SwapButtonVNext', 5, {}, btns, 8); if (!btns.length) findAll(bs, 'SwapButtonVNext', 6, {}, btns, 8); }
+  var ob = []; if (!gui.isNull()) findAll(gui, 'SwapButtonVNext', 5, {}, ob, 10); if (!ob.length) findAll(bs, 'SwapButtonVNext', 6, {}, ob, 10);
+  ob.forEach(function (b) { if (!btns.some(function (x) { return x.b.equals(b); })) btns.push({b: b, src: 'side'}); });   /* a reserve's other button: tried as well */
   q.last = now;
   var byCp = {}, seen = [];
-  btns.forEach(function (b) {
-    var t1 = O.sbCp >= 0 ? textOf(b.add(O.sbCp).readPointer()) : '', t2 = O.sbCpC >= 0 ? textOf(b.add(O.sbCpC).readPointer()) : '';
+  btns.forEach(function (x) {
+    var t1 = O.sbCp >= 0 ? textOf(x.b.add(O.sbCp).readPointer()) : '', t2 = O.sbCpC >= 0 ? textOf(x.b.add(O.sbCpC).readPointer()) : '';
     var c = parseInt(String(t1).replace(/[^0-9]/g, ''), 10) || parseInt(String(t2).replace(/[^0-9]/g, ''), 10) || 0;
-    seen.push(c); if (c > 0 && !byCp[c]) byCp[c] = b; });
+    seen.push(x.src + ' ' + c); if (c > 0) (byCp[c] = byCp[c] || []).push(x); });
+  if (!q.told) { q.told = true; say('pick', 'buttons ' + JSON.stringify(seen) + '; the prompt ' + (hasPw ? 'found, open ' + open : 'not found') + '; wanted ' + JSON.stringify(q.cps) + ' (' + (now - q.at) + ' ms after the faint)'); }
   var want = (q.cps && q.cps.length) ? q.cps.filter(function (c) { return byCp[c]; }) : [];
   if (!want.length) want = Object.keys(byCp).map(Number);
-  if (!want.length) { sayOnce('pick0', 'pick: no reserve button with a CP yet (' + src + ': ' + JSON.stringify(seen) + ')'); return; }
-  var cp = want[Math.floor(q.n / 2) % want.length]; q.n++;   /* two tries per reserve, the wanted one first */
-  var ok = call(M.swapBtn, byCp[cp], 'Swap') !== null;
-  say('pick', 'in-game Swap() on the CP ' + cp + ' reserve (' + src + ' button, try ' + q.n + ', ' + (now - q.at) + ' ms after the faint): ' + (ok ? 'called' : 'threw'));
+  if (!want.length) return;
+  var cp = want[Math.floor(q.n / 4) % want.length], list = byCp[cp], x = list[q.n % list.length]; q.n++; q.src = x.src;   /* four tries per reserve (2.8 s: the one picked may still be walking in), the wanted one first, on every button it has */
+  var ok = call(M.swapBtn, x.b, 'Swap') !== null;
+  say('pick', 'in-game Swap() on the CP ' + cp + ' reserve (' + x.src + ' button, try ' + q.n + ', ' + (now - q.at) + ' ms after the faint): ' + (ok ? 'called' : 'threw'));
 }
 function chargedTick(now, bs) {
   var e = enemyState(bs); trackEnemy(now, e); trackAlly(now, allyState(bs));
   if (!e || !(e.max > 0) || !(e.hp > 0)) return;   /* no opponent standing (fainted / switching): a charged tap now is lost (01:34:37) */
   if (now - (B.oppAt || 0) < 1500) return;   /* the next opponent is still coming in: a charged tap now is lost (01:24:08) */
-  if (B.cmAt && B.cmSeen && now - B.cmAt < 16000) return;   /* 12-04: our charged move is still playing (its minigame was seen, the fight input has not reopened): a tap now is lost */
+  if (B.cmAt && B.cmSeen && (B.oppAt || 0) < B.cmAt && now - B.cmAt < 16000) return;   /* 12-04: our charged move is still playing on the same opponent (its minigame was seen, the fight input has not reopened): a tap now is lost. A new opponent's entry tap is not held back */
   if (B.chargeLock && now - B.chargeAt < Math.max(1500, ((CALC && CALC.period) || FA.period || 2500) + 700)) return;   /* one tap per charge; if no minigame came, again after one fast move */
   B.chargeLock = false;
   try { var dir0 = ptrField(bs, K.BattleState, /IBattleDirector$/); if (!dir0.isNull() && unboxB(call(M.inputBlocked, dir0, 'InputBlocked'))) return; } catch (e0) {}   /* "Go, X!" / swaps: a tap now is lost */
@@ -729,12 +733,7 @@ function autoTick(now, tg, tn) {
     B.mgStart = 0;
     chargedTick(now, bs);
     try { pickTick(bs, now); } catch (eP) { sayOnce('pickerr', 'pick: ' + eP); B.pick = null; }   /* anything wrong: the game's own countdown picks, as before */
-    if (SWAPQ) {   /* 12-04 10:24: two Swap() calls during the opening countdown were lost -- it waits for the fight's input to open */
-      var blkS = false; try { var dirS = ptrField(bs, K.BattleState, /IBattleDirector$/), ghS = gestureOf(bs);
-        blkS = (!dirS.isNull() && unboxB(call(M.inputBlocked, dirS, 'InputBlocked'))) || (!ghS.isNull() && O.ghFastOn >= 0 && !ghS.add(O.ghFastOn).readU8()); } catch (eS) {}
-      if (!blkS) { var q = SWAPQ; SWAPQ = null; swapNow(bs, q); }
-      else if (now - SWAPQ_AT > 9000) { SWAPQ = null; say('swap', 'the fight input stayed closed for 9 s -- swap dropped'); }
-    }
+    if (SWAPQ) { var q = SWAPQ; SWAPQ = null; swapNow(bs, q); }
     fastTick(bs, now);
     return 'fight';
   }
@@ -843,7 +842,7 @@ rpc.exports = {
   calc: function (c) { var ch = {}; Object.keys((c && c.ch) || {}).forEach(function (k) { ch[normName(k)] = c.ch[k]; }); c.ch = ch; CALC = c; return true; },
   faroute: function (r) { var i = FA_ROUTES.indexOf(r); if (i >= 0) { FA.ri = i; FA.route = r; } return FA.route; },
   diagDone: function () { return DIAG_DONE; },
-  swap: function (cp) { SWAPQ = cp; SWAPQ_AT = Date.now(); return true; },
+  swap: function (cp) { SWAPQ = cp; return true; },
   pick: function (cps) { if (B.pick) B.pick.cps = (cps || []).map(Number); return true; },   /* after a faint: the reserves to send in, the wanted one first (their CP labels) */
   fa: function () { return {n: FA.n, miss: FA.miss, route: FA.route, period: Math.round(FA.period)}; },
   moves: function (arr) { CHM = [(arr || [])[0] || null, (arr || [])[1] || null]; return true; },
@@ -1390,8 +1389,11 @@ def main():
         log("DONE: " + text)
         return EXIT_DONE
 
-    if os.path.exists(STOPFILE):
-        os.remove(STOPFILE)
+    try:
+        if os.path.exists(STOPFILE):
+            os.remove(STOPFILE)
+    except OSError as e:                           # (a file root made: Termux cannot remove it, and it would end every runner right after its attach)
+        return out_stop("the stop file cannot be removed (%s) -- ask Claude" % str(e)[:80])
     try:
         rc.load()
     except Exception as e:
@@ -1584,17 +1586,14 @@ def main():
                 name, p.get("form"), "/".join(ps[3]), p.get("cp"), ohp, osh, pool[act]["name"], tt[act][1], tt[act][0], cur[1],
                 (pool.get(best) or {}).get("name", "?"), tt.get(best, (0, 0))[1], tt.get(best, (0, 0))[0], bb[1]))
             if best in tt and cost(best) <= 0.7 * cost(act) and time.time() - box.get("swap_at", 0.0) > 60 and box.get("phase") == "fight":
-                for k in range(2):                              # the JS serves it when the fight's input opens (up to 9 s)
+                for k in range(2):
                     box["ex"].swap(int(pool[best]["cp"]))           # the reserve button's own Swap(), in-game (no screen tap)
                     box["swap_at"] = time.time()
-                    t_s = time.time()
-                    while (time.time() - t_s < (9.5 if k == 0 else 2.5) and box.get("active") != best and box.get("opp") is p
-                           and box.get("phase") == "fight"):
-                        time.sleep(0.3)
-                    if box.get("active") == best or box.get("opp") is not p or box.get("phase") != "fight":
+                    time.sleep(2.2)
+                    if box.get("active") == best:
                         break
                 log("swap     -> %s CP %s: %s" % (pool[best]["name"], pool[best]["cp"],
-                                               "done" if box.get("active") == best else ("a new opponent came first" if box.get("opp") is not p else "not taken (swap timer?)")))
+                                               "done" if box.get("active") == best else "not taken (swap timer?)"))
         except Exception as e:
             log("swap: %s" % e)
 

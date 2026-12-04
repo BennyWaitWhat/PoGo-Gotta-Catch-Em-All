@@ -79,10 +79,13 @@ def read_checks():
     check("B.pick = {at: now, obj: ALLY.obj, cps: null, n: 0, last: 0};" in js and "    chargedTick(now, bs);\n    try { pickTick(bs, now); } catch (eP) {" in js and "B.pick = null; }   /* anything wrong" in js,
           "a faint opens a pick, and the fight tick serves it (the game's 10 s countdown is not waited for)")
     pk = js.split("function pickTick(bs, now) {", 1)[1].split("\nfunction chargedTick", 1)[0]
-    check("call(M.swapBtn, byCp[cp], 'Swap')" in pk and "input" not in pk.replace("the fight input", ""), "the pick is the reserve button's own Swap(), in the game (no screen tap)")
+    check("call(M.swapBtn, x.b, 'Swap')" in pk and "input" not in pk.replace("the fight input", ""), "the pick is the reserve button's own Swap(), in the game (no screen tap)")
+    check("want[Math.floor(q.n / 4) % want.length]" in pk, "the wanted reserve gets four tries (2.8 s) before the other one: a pick that is walking in is not swapped out again")
     check("if (now - q.at > 12000)" in pk and "now - q.last < 700" in pk, "the pick is tried at most every 0.7 s, for at most 12 s")
-    check("if (B.cmAt && B.cmSeen && now - B.cmAt < 16000) return;" in js, "no charged tap while our own charged move is still playing")
-    check("if (!blkS) { var q = SWAPQ; SWAPQ = null; swapNow(bs, q); }" in js and "now - SWAPQ_AT > 9000" in js, "a swap waits for the fight's input to open (9 s at most)")
+    check("if (B.cmAt && B.cmSeen && (B.oppAt || 0) < B.cmAt && now - B.cmAt < 16000) return;" in js, "no charged tap while our own charged move is still playing on the same opponent")
+    check("    if (SWAPQ) { var q = SWAPQ; SWAPQ = null; swapNow(bs, q); }\n" in js, "a swap request is served at once or not at all (never a stale one)")
+    check('return out_stop("the stop file cannot be removed' in py and py.index('return out_stop("the stop file cannot be removed') < py.index("pg.get_session()"),
+          "a stop file that cannot be removed stops the runner BEFORE any attach")
     check("var cc = CALC.ch[k], cd = (cc.dmg || 0) * KD," in js and "if (fdOk) KD = fdM / CALC.fd;" in js, "charged damage is scaled by what the fast move really does")
     check("I32C.writeS32(1); var okb = call(M.mdButton, tg, 'ButtonPressed', [I32C])" in js, "'Use your Rocket Radar?' is answered in-game with ModalEvent.OK (1)")
     check("GIOVANNI" in py and '(r["ch"] or 0) != GIOVANNI' in py, "Giovanni (the Super Rocket Radar) is never a target")
