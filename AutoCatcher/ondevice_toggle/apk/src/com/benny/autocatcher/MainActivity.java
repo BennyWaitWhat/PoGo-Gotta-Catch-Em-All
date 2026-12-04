@@ -65,6 +65,10 @@ import java.util.TimeZone;
  * 1.8: Gym mode under Gym Battle (Benny 2026-11-19: "make an option to gym mode in order vs one by one"): In order
  * fights every defender, One by one beats the first defender, runs at the 2nd defender's round and battles again. The
  * runner takes a change between battles; a battle he starts himself always stays a normal one (Logic.gymModeHint).
+ * 1.11: Rocket Battle (Benny 2026-12-04: "add this feature as a button within the autocatcher app. with options"): the
+ * Rocket runner of 12-02/03 as a switch -- it jumps to Team GO Rocket, wins the fastest way, catches the shadow Pokemon,
+ * repeats. It runs on the phone under its own supervisor (run_rocket.sh), like Gym Battle. Its options fold out under
+ * the tile: who to fight, when to stop, how far to jump, buddy last, the quick minigame (Logic.rocket*).
  *
  * The page answers "is it working?" first (the header and one status card), then shows every switch as a big tile you
  * tap anywhere, a Berries picker, Transfer on Catch, and the two one-off actions. Three classes live in this file:
@@ -296,7 +300,10 @@ public class MainActivity extends Activity implements Screen.Host {
                 s.flags[6] = "250";
                 s.levels = LEVELS;
             } else if (kind == 1) {
-                s.flags = new String[]{"1", "1", "1", "1", "1", "1", "700", "1"};   // catch, spin, perfect, tap, gym, berries, dust, gym mode
+                s.flags = new String[]{"1", "1", "1", "1", "1", "1", "700", "1",    // catch, spin, perfect, tap, gym, berries, dust, gym mode
+                                       "1", "leaders", "4", "2500", "1", "1"};      // rocket, its target, stop after, jumps, buddy, quick
+                s.rocket = "15:31:09 battling Fire-type Female Grunt (Mysterious Component 3 of 6 for the next Rocket Radar) | 1 of 4 leaders beaten";
+                s.rocketMs = now - 4000;
                 s.state = "caught=1234 fled=56 spins=789 xp=1234567 items=4321 ready=0 cooling=3 rate=0.0 up=7200 "
                         + "dust=1250000 balls=12/3/4 pinap=0 razz=0 sp=1 only=700 dustchk=100 since=" + (now / 1000 - 7380)
                         + " why=out of balls: 12 Poke, "
@@ -312,7 +319,9 @@ public class MainActivity extends Activity implements Screen.Host {
                 s.tocExists = true;
                 s.toc = Logic.tocJson(1, 1, 85);
             } else {
-                s.flags = new String[]{"1", "0", "0", "0", "1", "razz", "1000", "0"};
+                s.flags = new String[]{"1", "0", "0", "0", "1", "razz", "1000", "0", "1", "", "", "0", "0", ""};
+                s.rocket = "";
+                s.rocketMs = 0;
                 s.levels = "";
                 s.apples = "0";
                 s.state = "caught=57 fled=3 spins=12 xp=8400 items=40 ready=2 cooling=1";   // an older catcher: no extra keys
@@ -367,6 +376,98 @@ final class Logic {
         return "1".equals(shown)
                 ? "beats the first defender, runs at the 2nd and battles again -- a battle you start stays normal"
                 : "every defender, in order";
+    }
+
+    // ---- Rocket Battle (1.11) ------------------------------------------------------------------------------------------
+    static final long ROCKET_STALE_MS = 60000L;      // the Rocket runner (or its supervisor) must have written within this
+    static final String[] ROCKET_TARGETS = {"all", "leaders", "grunts"};
+
+    /** A file that holds one word of a fixed set (the Rocket target): anything else, or no file, = the first one. */
+    static String wordNorm(String text, String[] allowed) {
+        String t = text == null ? "" : text.trim().toLowerCase(Locale.US);
+        for (int i = 0; i < allowed.length; i++) if (allowed[i].equals(t)) return t;
+        return allowed[0];
+    }
+
+    /** A file that holds a whole number, the way rocket_run.py reads it: no file or nonsense = the default. */
+    static String numNorm(String text, String dflt) {
+        String t = text == null ? "" : text.trim();
+        return digits(t) && t.length() <= 6 ? String.valueOf(Integer.parseInt(t)) : dflt;
+    }
+
+    /** The Rocket runner says it stopped itself / reached its count: STOPPED or DONE right after the clock time. */
+    static boolean rocketStopped(String line) {
+        return afterTime(line).startsWith("STOPPED");
+    }
+
+    static boolean rocketDone(String line) {
+        return afterTime(line).startsWith("DONE");
+    }
+
+    /** The line of the Rocket Battle tile after ON / off: {text, tone}. The runner runs on the phone (the switch starts
+     *  its supervisor, run_rocket.sh) and writes ONE status line. Same rules as the Gym Battle tile: a line older than
+     *  ROCKET_STALE_MS is never shown as if it were live. STOPPED is red, DONE green, a wait amber. */
+    static String[] rocket(boolean on, String status, long statusAgeMs, long tapAgoMs) {
+        boolean fresh = status.length() > 0 && statusAgeMs >= 0 && statusAgeMs <= ROCKET_STALE_MS;
+        if (fresh) {
+            String rest = afterTime(status).toLowerCase(Locale.US);
+            int tone = rocketStopped(status) ? BAD : rocketDone(status) ? GOOD
+                     : (rest.startsWith("waiting") || rest.startsWith("starting") || rest.startsWith("stopping")
+                        || rest.startsWith("no team go rocket") || rest.contains("not on screen") || rest.contains("is closed")
+                        || rest.contains("not answering")) ? WAIT
+                     : on ? GOOD : DIM;
+            return new String[]{status, "" + tone};
+        }
+        if (!on) return new String[]{"", "" + DIM};
+        if (tapAgoMs >= 0 && tapAgoMs <= ROCKET_STALE_MS) return new String[]{"starting the Rocket runner...", "" + WAIT};
+        return new String[]{"the Rocket runner is not answering", "" + BAD};
+    }
+
+    /** 2500 -> "2.5 km", 500 -> "500 m". */
+    static String metres(String m) {
+        long v = longOf(m, 0);
+        if (v < 1000) return v + " m";
+        return (v % 1000 == 0 ? String.valueOf(v / 1000) : String.valueOf(v / 1000.0)) + " km";
+    }
+
+    /** The options in one line, for the fold's own row: "Leaders only - stop after 4 leaders - jumps 2.5 km - ...". */
+    static String rocketSummary(String target, String stop, String range, String buddy, String quick) {
+        boolean lead = target.equals("leaders");
+        String t = lead ? "Leaders only" : target.equals("grunts") ? "Grunts only" : "Everyone";
+        String s = stop.equals("0") ? "never stops by itself"
+                 : "stops after " + stop + (lead ? (stop.equals("1") ? " leader" : " leaders") : (stop.equals("1") ? " win" : " wins"));
+        String r = range.equals("0") ? "no jumps" : "jumps up to " + metres(range);
+        return t + " - " + s + " - " + r + " - " + (buddy.equals("1") ? "buddy last" : "three best") + " - "
+                + (quick.equals("1") ? "quick minigame" : "full minigame");
+    }
+
+    static String rocketTargetHint(String target) {
+        if (target.equals("leaders")) return "only the grunts a Rocket Radar needs (6), then the leader -- no extra battles";
+        if (target.equals("grunts")) return "grunts only: leaders are left alone and no Rocket Radar is used";
+        return "every grunt and leader, the nearest first (a leader uses up a Rocket Radar). Giovanni is never fought";
+    }
+
+    static String rocketStopHint(String target, String stop) {
+        if (stop.equals("0")) return "it keeps going until you switch it off";
+        boolean lead = target.equals("leaders");
+        return "it stops by itself after " + stop + (lead ? (stop.equals("1") ? " leader" : " leaders") + " beaten"
+                                                          : (stop.equals("1") ? " win" : " wins"))
+                + ", counted from the moment you switch on";
+    }
+
+    static String rocketRangeHint(String range) {
+        if (range.equals("0")) return "it never moves you: only Rocket stops you are already in reach of";
+        return "it jumps to Rocket stops up to " + metres(range) + " away and circles each one like Gym Battle";
+    }
+
+    static String rocketBuddyHint(String buddy) {
+        return buddy.equals("1") ? "the two best counters + your buddy in the last slot"
+                                 : "the three best counters (your buddy only if it is one of them)";
+    }
+
+    static String rocketQuickHint(String quick) {
+        return quick.equals("1") ? "a charged move's bubble game ends as soon as it is Excellent"
+                                 : "a charged move's bubble game runs its full time";
     }
 
     /** The berries file the way catch_loop_fast.berry_mode reads it: 1 / pinap / razz, anything else = none ("0"). */
@@ -686,7 +787,8 @@ final class Logic {
      *  sinceOnTapMs / gymTapAgoMs = how long ago Catch or Spin / Gym was switched on from the notification (below 0:
      *  it was not): until the catcher or the gym runner had time to answer, they read "starting", as on the screen. */
     static String[] shade(boolean anyOn, String state, long ageMs, long sinceOnTapMs,
-                          boolean gymOn, String gym, long gymAgeMs, long gymTapAgoMs) {
+                          boolean gymOn, String gym, long gymAgeMs, long gymTapAgoMs,
+                          boolean rocketOn, String rocket, long rocketAgeMs) {
         String[] st = status(anyOn, state, ageMs, sinceOnTapMs);
         boolean reporting = st[0].equals("catcher running") || st[0].equals("catcher waiting");
         String title = cap(st[0]);
@@ -694,6 +796,11 @@ final class Logic {
         if (gymOn || (gymAgeMs >= 0 && gymAgeMs <= GYM_STALE_MS && gymStopped(gym))) {
             String g = gym(gymOn, gym, gymAgeMs, gymTapAgoMs)[0];
             big.append(big.length() > 0 ? "\n" : "").append("Gym: ").append(g.length() > 0 ? g : "off");
+        }
+        // Rocket Battle (1.11): its own line while it is on, and while a fresh line says STOPPED or DONE.
+        if (rocketOn || (rocketAgeMs >= 0 && rocketAgeMs <= ROCKET_STALE_MS && (rocketStopped(rocket) || rocketDone(rocket)))) {
+            String k = afterTime(rocket(rocketOn, rocket, rocketAgeMs, -1)[0]);
+            big.append(big.length() > 0 ? "\n" : "").append("Rocket: ").append(k.length() > 0 ? k : "off");
         }
         if (reporting) {
             title = summary(state);
@@ -758,6 +865,8 @@ final class Logic {
         if (kind.equals("spinlimit")) return "The daily spin limit is reached";
         if (kind.equals("star")) return "The Star Piece ran out";
         if (kind.equals("gym")) return "Gym Battle stopped";
+        if (kind.equals("rocket")) return "Rocket Battle stopped";
+        if (kind.equals("rocketdone")) return "Rocket Battle done";
         return "PoGo Auto";
     }
 
@@ -911,7 +1020,7 @@ final class Logic {
 /** The whole screen. Builds the views, reads the phone's files every 4 s, sends the taps. */
 final class Screen {
     static final String TAG = "AutoCatcher";
-    static final String VERSION = "1.7";
+    static final String VERSION = "1.11";
 
     /** What the screen needs from the window it lives in (RenderProbe, which draws it off screen, passes a stand-in
      *  that only answers the question). */
@@ -942,6 +1051,16 @@ final class Screen {
     // Gym mode (1.8): 1 = one by one, anything else = in order. The gym runner reads it between battles; catcher_ctl.sh
     // gym-order / gym-onebyone write it.
     static final String GYMOBOFLAG = T + "pogo_gym_obo.on";
+    // Rocket Battle (1.11): the switch writes this flag through catcher_ctl.sh. rocket-on also starts the phone's Rocket
+    // supervisor (run_rocket.sh); rocket-off only writes the flag, and the runner finishes its battle and leaves by itself.
+    // The runner writes ONE status line, which the tile shows. Its options are flag-only files the runner reads between
+    // battles (catcher_ctl.sh rocket-target-* / rocket-stop-N / rocket-range-M / rocket-buddy-* / rocket-quick-*):
+    //   target  all | leaders | grunts        stop  N wins (leaders mode: N leaders), 0 = no count
+    //   range   metres it may jump, 0 = none  buddy 1 = the buddy fights last        quick 1 = the minigame ends when Excellent
+    static final String ROCKETFLAG = T + "pogo_rocket.on", ROCKET_STATUS = T + "pogo_rocket_status.txt";
+    static final String RTARGET = T + "pogo_rocket_target.on", RSTOP = T + "pogo_rocket_stop.on",
+                        RRANGE = T + "pogo_rocket_range.on", RBUDDY = T + "pogo_rocket_buddy.on",
+                        RQUICK = T + "pogo_rocket_quick.on";
     // High stardust only: a whole number. 0 (or no file) = everything; 1 = everything that pays more than a normal
     // catch (weather-boosted counts); N = only catches worth N+ stardust. Every shiny is always caught. The catcher
     // reads it; catcher_ctl.sh dust-off / dust-on / dust-<N> write it. What each step means today (how many species,
@@ -974,9 +1093,11 @@ final class Screen {
 
     /** One flag file: what the screen shows for it, and a tap that is still being applied. */
     private static final class Flag {
-        static final int SWITCH = 0, BERRIES = 1, NUMBER = 2;   // the file holds 1 / 0, a berry mode, a whole number
+        static final int SWITCH = 0, BERRIES = 1, NUMBER = 2, WORD = 3;   // the file holds 1 / 0, a berry mode, a whole number, one word of a set
         final String path;
         final int kind;
+        String dflt;             // NUMBER: what no file / nonsense means (null = "0", the High stardust rule)
+        String[] words;          // WORD: the allowed words, the first one = no file / nonsense
         String file = "0";       // what the file held at the last read (normalised)
         String shown = "0";      // what the screen shows: a tap in flight outranks the file
         String want;             // a tap in flight: the value it asked for (null = none)
@@ -990,7 +1111,27 @@ final class Screen {
             this.kind = kind;
         }
 
+        /** A whole-number file with its own default (Rocket: stop after, jumps, buddy, quick). */
+        static Flag number(String path, String dflt) {
+            Flag f = new Flag(path, NUMBER);
+            f.dflt = dflt;
+            f.file = dflt;
+            f.shown = dflt;
+            return f;
+        }
+
+        /** A one-word file (Rocket: the target). */
+        static Flag word(String path, String[] words) {
+            Flag f = new Flag(path, WORD);
+            f.words = words;
+            f.file = words[0];
+            f.shown = words[0];
+            return f;
+        }
+
         String norm(String text) {
+            if (kind == WORD) return Logic.wordNorm(text, words);
+            if (kind == NUMBER && dflt != null) return Logic.numNorm(text, dflt);
             return kind == BERRIES ? Logic.berryNorm(text) : kind == NUMBER ? Logic.dustNorm(text) : Logic.flagNorm(text);
         }
 
@@ -1041,8 +1182,8 @@ final class Screen {
     static final class Snap {
         long now;
         String[] flags;
-        String state = "", gym = "", reward = "", cull = "", toc = "", apples = "", levels = "", counterReq = "";
-        long stateMs, gymMs, cullMs, rewardMs;
+        String state = "", gym = "", rocket = "", reward = "", cull = "", toc = "", apples = "", levels = "", counterReq = "";
+        long stateMs, gymMs, rocketMs, cullMs, rewardMs;
         boolean tocExists;
     }
 
@@ -1067,10 +1208,18 @@ final class Screen {
     private final Flag catchF = new Flag(CATCHFLAG, Flag.SWITCH), spinF = new Flag(SPINFLAG, Flag.SWITCH),
                        perfectF = new Flag(PERFECTFLAG, Flag.SWITCH), tapF = new Flag(TAPFLAG, Flag.SWITCH),
                        gymF = new Flag(GYMFLAG, Flag.SWITCH), berryF = new Flag(BERRYFLAG, Flag.BERRIES),
-                       dustF = new Flag(DUSTFLAG, Flag.NUMBER), gymModeF = new Flag(GYMOBOFLAG, Flag.SWITCH);
-    private final Flag[] flags = {catchF, spinF, perfectF, tapF, gymF, berryF, dustF, gymModeF};
+                       dustF = new Flag(DUSTFLAG, Flag.NUMBER), gymModeF = new Flag(GYMOBOFLAG, Flag.SWITCH),
+                       rocketF = new Flag(ROCKETFLAG, Flag.SWITCH), rTargetF = Flag.word(RTARGET, Logic.ROCKET_TARGETS),
+                       rStopF = Flag.number(RSTOP, "0"), rRangeF = Flag.number(RRANGE, "2500"),
+                       rBuddyF = Flag.number(RBUDDY, "1"), rQuickF = Flag.number(RQUICK, "1");
+    private final Flag[] flags = {catchF, spinF, perfectF, tapF, gymF, berryF, dustF, gymModeF,
+                                  rocketF, rTargetF, rStopF, rRangeF, rBuddyF, rQuickF};
     private final ArrayList<Tile> tiles = new ArrayList<Tile>();
-    private Tile catchTile, gymTile, alertsTile;
+    private Tile catchTile, gymTile, rocketTile, alertsTile;
+    private Bar rTargetBar, rStopBar, rRangeBar, rBuddyBar, rQuickBar;
+    private TextView rTargetHint, rStopHint, rRangeHint, rBuddyHint, rQuickHint, rocketSum, rocketFold;
+    private LinearLayout rocketBox;         // the Rocket options: folded out under the tile
+    private String rocketSumPainted = "";
 
     private GradientDrawable headDot;
     private TextView headWords, bigNum, bigWords, sFled, sSpins, sXp, sItems, dustText, spChip, ballsText, whyLine;
@@ -1093,7 +1242,7 @@ final class Screen {
     private TextView helpOpen, helpBody;
 
     private Snap last;
-    private long gymTapMs = 0, cullTapMs = 0, catcherOnTapMs = 0, dustTapMs = 0, rewardTapMs = 0;
+    private long gymTapMs = 0, rocketTapMs = 0, cullTapMs = 0, catcherOnTapMs = 0, dustTapMs = 0, rewardTapMs = 0;
 
     Screen(Context c, Host h) {
         ctx = c;
@@ -1144,6 +1293,11 @@ final class Screen {
         content.addView(gymModeBar.note, noteLp());
         gymModeHint = text("", 12, DIMC, false);     // what the lit choice does
         content.addView(gymModeHint, noteLp());
+
+        // Rocket Battle (1.11; Benny 2026-12-04: "add this feature as a button within the autocatcher app. with options")
+        rocketTile = tile("Rocket Battle", rocketF, "rocket-on", "rocket-off", "", "", 4);
+        content.addView(rocketTile.box, lp(MATCH, WRAP, 14, 0));
+        content.addView(rocketOptions(), lp(MATCH, WRAP, 0, 0));
 
         // High stardust only (Benny 2026-11-18: "a catch mode that only catches high stardust pokemon (+ shinies)",
         // "inclusive of EVERY higher than avg stardust pokemon for that mode")
@@ -1253,6 +1407,8 @@ final class Screen {
         s.counterReq = readFile(COUNTERS_REQ);
         s.gym = readFile(GYM_STATUS);
         s.gymMs = new File(GYM_STATUS).lastModified();
+        s.rocket = readFile(ROCKET_STATUS);
+        s.rocketMs = new File(ROCKET_STATUS).lastModified();
         s.reward = readFile(STATUS_REWARD);
         s.rewardMs = new File(STATUS_REWARD).lastModified();
         s.cull = readFile(CULL_STATUS);
@@ -1269,7 +1425,7 @@ final class Screen {
         try {
             for (int i = 0; i < flags.length; i++) {
                 Flag f = flags[i];
-                f.file = f.norm(s.flags[i]);
+                f.file = f.norm(i < s.flags.length ? s.flags[i] : "");
                 if (f.want != null && s.now > f.wantUntil) {   // its sender never came back (root or Termux hung)
                     f.want = null;
                     f.failed = true;
@@ -1285,6 +1441,7 @@ final class Screen {
             paintBerries(s);
             gymModeBar.paint();
             gymModeHint.setText(Logic.gymModeHint(gymModeF.shown));
+            paintRocket();
             paintToc(s);
             paintReward(s);
             paintCull(s);
@@ -1462,6 +1619,12 @@ final class Screen {
             String[] g = Logic.gym(on, s.gym, gAge, tapAgo);
             rest = g[0];
             restColor = color(Integer.parseInt(g[1]));
+        } else if (t == rocketTile) {
+            long kAge = s.rocketMs > 0 ? Math.max(0, s.now - s.rocketMs) : -1;
+            long kTap = rocketTapMs > 0 ? Math.max(0, s.now - rocketTapMs) : -1;
+            String[] k = Logic.rocket(on, s.rocket, kAge, kTap);
+            rest = k[0];
+            restColor = color(Integer.parseInt(k[1]));
         } else if (t == catchTile && on) {   // what the catcher itself reports: everything, or high stardust only
             long ageMs = s.stateMs > 0 ? Math.max(0, s.now - s.stateMs) : -1;
             rest = Logic.catchLine(s.state, ageMs >= 0 && ageMs <= Logic.STATE_STALE_MS);
@@ -1484,6 +1647,25 @@ final class Screen {
         }
         if (!b[0].contentEquals(bothBtn.getText())) bothBtn.setText(b[0]);
         enable(bothBtn, b[2].equals("1"));
+    }
+
+    /** The Rocket options: each bar, the line that says what its lit choice does, and the one-line summary on the fold. */
+    private void paintRocket() {
+        rTargetBar.paint();
+        rStopBar.paint();
+        rRangeBar.paint();
+        rBuddyBar.paint();
+        rQuickBar.paint();
+        rTargetHint.setText(Logic.rocketTargetHint(rTargetF.shown));
+        rStopHint.setText(Logic.rocketStopHint(rTargetF.shown, rStopF.shown));
+        rRangeHint.setText(Logic.rocketRangeHint(rRangeF.shown));
+        rBuddyHint.setText(Logic.rocketBuddyHint(rBuddyF.shown));
+        rQuickHint.setText(Logic.rocketQuickHint(rQuickF.shown));
+        String sum = Logic.rocketSummary(rTargetF.shown, rStopF.shown, rRangeF.shown, rBuddyF.shown, rQuickF.shown);
+        if (!sum.equals(rocketSumPainted)) {
+            rocketSumPainted = sum;
+            rocketSum.setText(sum);
+        }
     }
 
     private void paintBerries(Snap s) {
@@ -1546,7 +1728,7 @@ final class Screen {
                     "Android has to allow this app's notifications first. Tap here to allow them.", AMBER));
         else if (look == 1)
             alertsTile.status.setText(two("ON", GREEN,
-                    "a banner with sound when catching stops, the Star Piece runs out or the gym run stops", GREEN));
+                    "a banner with sound when catching stops, the Star Piece runs out, or a gym / Rocket run stops", GREEN));
         else
             alertsTile.status.setText(two("off", DIMC, "no banner, no sound. The status in the notification shade stays.", DIMC));
     }
@@ -1565,7 +1747,7 @@ final class Screen {
             return;
         }
         boolean on = catchF.shown.equals("1") || spinF.shown.equals("1") || perfectF.shown.equals("1")
-                || tapF.shown.equals("1") || gymF.shown.equals("1");
+                || tapF.shown.equals("1") || gymF.shown.equals("1") || rocketF.shown.equals("1");
         if (!on || s.now - statusAskedMs < 10000) return;
         statusAskedMs = s.now;
         host.startStatus();
@@ -1625,6 +1807,8 @@ final class Screen {
         long now = System.currentTimeMillis();
         if (t == gymTile) {
             if (turnOn) gymTapMs = now;
+        } else if (t == rocketTile) {
+            if (turnOn) rocketTapMs = now;
         } else if (turnOn) {
             catcherOnTapMs = now;
         }
@@ -2022,6 +2206,75 @@ final class Screen {
         }
     }
 
+    /** The Rocket Battle options (1.11): one row that says what they are set to and folds them in or out, then a bar per
+     *  option, each with one line that says what its lit choice does. Open or folded is remembered. */
+    private View rocketOptions() {
+        LinearLayout col = new LinearLayout(ctx);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout head = row();
+        head.setPadding(dp(3), dp(8), dp(3), dp(4));
+        rocketSum = text("", 12, DIMC, false);
+        rocketSum.setMaxLines(3);
+        head.addView(rocketSum, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        rocketFold = text("options", 12.5f, YELLOW, true);
+        rocketFold.setPadding(dp(12), dp(4), dp(2), dp(4));
+        head.addView(rocketFold);
+        head.setClickable(true);
+        head.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                tick(v);
+                showRocket(rocketBox.getVisibility() != View.VISIBLE);
+            }
+        });
+        col.addView(head);
+
+        rocketBox = new LinearLayout(ctx);
+        rocketBox.setOrientation(LinearLayout.VERTICAL);
+        rTargetBar = new Bar(rTargetF, new String[][]{{"Everyone", "all", "rocket-target-all"},
+                                                      {"Leaders only", "leaders", "rocket-target-leaders"},
+                                                      {"Grunts only", "grunts", "rocket-target-grunts"}});
+        rTargetHint = rocketBar("ROCKET: WHO TO FIGHT", rTargetBar);
+        rStopBar = new Bar(rStopF, new String[][]{{"Never", "0", "rocket-stop-0"}, {"1", "1", "rocket-stop-1"},
+                                                  {"4", "4", "rocket-stop-4"}, {"10", "10", "rocket-stop-10"},
+                                                  {"40", "40", "rocket-stop-40"}});
+        rStopHint = rocketBar("ROCKET: STOP AFTER", rStopBar);
+        rRangeBar = new Bar(rRangeF, new String[][]{{"No jumps", "0", "rocket-range-0"}, {"500 m", "500", "rocket-range-500"},
+                                                    {"1 km", "1000", "rocket-range-1000"}, {"2.5 km", "2500", "rocket-range-2500"}});
+        rRangeHint = rocketBar("ROCKET: JUMPS", rRangeBar);
+        rBuddyBar = new Bar(rBuddyF, new String[][]{{"Buddy last", "1", "rocket-buddy-on"}, {"Three best", "0", "rocket-buddy-off"}});
+        rBuddyHint = rocketBar("ROCKET: TEAM", rBuddyBar);
+        rQuickBar = new Bar(rQuickF, new String[][]{{"Quick", "1", "rocket-quick-on"}, {"Full", "0", "rocket-quick-off"}});
+        rQuickHint = rocketBar("ROCKET: CHARGED-MOVE MINIGAME", rQuickBar);
+        col.addView(rocketBox, lp(MATCH, WRAP, 0, 0));
+        showRocket(prefs.getBoolean(K_ROCKET_OPEN, true));
+        return col;
+    }
+
+    static final String K_ROCKET_OPEN = "rocket_options_open";
+
+    /** One Rocket option into the fold: its label, its bar, the applying / did-not-take note, and the hint (returned). */
+    private TextView rocketBar(String label, Bar bar) {
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(MATCH, WRAP);
+        sl.setMargins(dp(2), dp(10), dp(2), dp(6));
+        rocketBox.addView(section(label, null), sl);
+        rocketBox.addView(bar.view, lp(MATCH, WRAP, 0, 0));
+        rocketBox.addView(bar.note, noteLp());
+        TextView hint = text("", 12, DIMC, false);
+        rocketBox.addView(hint, noteLp());
+        return hint;
+    }
+
+    void showRocket(boolean show) {
+        rocketBox.setVisibility(show ? View.VISIBLE : View.GONE);
+        rocketFold.setText(show ? "hide" : "options");
+        try {
+            prefs.edit().putBoolean(K_ROCKET_OPEN, show).apply();
+        } catch (Throwable t) {
+            Log.w(TAG, "rocket fold not saved: " + t);
+        }
+    }
+
     /** Where a small note sits under a bar. */
     private LinearLayout.LayoutParams noteLp() {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(MATCH, WRAP);
@@ -2178,13 +2431,14 @@ final class Screen {
             {"Perfect Throw", "Every throw scores Excellent + curveball, including the ones you throw by hand."},
             {"Tap to Move", "Tap a spot on the map to move there, so you can reach things that are out of range."},
             {"Gym Battle", "A gym you open is battled until it is empty, then a shiny Gyarados goes in. An empty gym or a red gym with room gets one straight away. It never moves you to a gym. Runs on the phone."},
+            {"Rocket Battle", "Jumps to Team GO Rocket, picks the fastest team from your Pokemon, wins, catches the shadow Pokemon, and goes to the next one. Every action is made inside the game, never a screen tap. Its options sit right under it: who to fight (everyone, leaders only, grunts only), when to stop by itself, how far it may jump (No jumps = it never moves you), buddy last, and the quick minigame. It stops itself after two lost battles in a row. Giovanni is never fought. Gym Battle goes first: while Gym Battle is on, Rocket Battle waits. Runs on the phone."},
             {"High stardust only", "Catches only what pays more than a normal catch - evolved forms, bonus species and anything weather-boosted - plus every shiny. The list updates itself."},
             {"Berries", "What is fed before the throw. Pinap: a Pinap on every Pokemon. Razz: a Razz on the hard ones only. Both: Razz on the hard ones, Pinap on the rest. Never a Golden Razz or a Silver Pinap."},
             {"Transfer on Catch", "Tags junk the moment you catch it, so less piles up for the cull. It only tags; it never releases anything. Its card shows on this screen once it is set up on the phone."},
-            {"Catch Rewards", "Clears stacked Field Research reward encounters that piled up while your box was full. One run at a time: the button stays off until the run is done, and the catcher pauses for it. Switch Gym Battle off first."},
+            {"Catch Rewards", "Clears stacked Field Research reward encounters that piled up while your box was full. One run at a time: the button stays off until the run is done, and the catcher pauses for it. Switch Gym Battle and Rocket Battle off first."},
             {"Cull Now", "Runs one cull right on the phone (the PC can be off): it reads your bag and tags the Transfer pile. It only tags; you release by hand. Go back to Pokemon GO after the tap: it starts once the game is on screen, and a banner says when it runs and when it is done (stay in the game till then, about 3 minutes)."},
             {"In the notification shade", "While a switch is on, a notification shows the catch count and has Catch, Spin and Gym buttons, so you can flip them without leaving the game. It stays for 30 minutes after the last switch went off, so Catch on is still one pull-down away."},
-            {"Alerts", "A banner with sound when catching stops (storage full, no balls...), when the Star Piece runs out, or when the gym run stops. Once per change, never again while nothing changes."},
+            {"Alerts", "A banner with sound when catching stops (storage full, no balls...), when the Star Piece runs out, when the gym run stops, or when Rocket Battle stops or is done. Once per change, never again while nothing changes."},
         };
         SpannableStringBuilder sb = new SpannableStringBuilder();
         for (int i = 0; i < items.length; i++) {

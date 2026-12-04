@@ -31,8 +31,11 @@ import java.util.List;
  * into a reason that stops the catching, the Star Piece running out, the gym runner's line reading STOPPED. Alerts.java
  * decides when; the "Alerts" switch in the app (SharedPreferences) turns the posts off.
  *
+ * 1.11: Rocket Battle has its line here too ("Rocket: battling ... | 3 of 10 won") and two alerts: it STOPPED itself,
+ * and DONE (the count of STOP AFTER is reached). No fourth button: Android shows three.
+ *
  * It is a foreground service of type specialUse (the manifest says what for). The Activity starts it while a switch is
- * on; it stops itself after Catch, Spin, Perfect Throw, Tap to Move and Gym have all been off for 30 minutes (2 until
+ * on; it stops itself after Catch, Spin, Perfect Throw, Tap to Move, Gym and Rocket have all been off for 30 minutes (2 until
  * app 1.4: with everything off, "Catch on" was gone from the shade before he wanted it back). Without the
  * notification permission (Android 13+) it still runs, but nothing shows until notifications are allowed in the app.
  *
@@ -48,16 +51,16 @@ public class StatusService extends Service {
     static final long POLL_MS = 5000L, OFF_STOP_MS = 30 * 60000L;
     static final String ACTION_FLIP = "com.benny.autocatcher.FLIP";   // followed by ":<catch|spin|gym>:<1|0>"
     private static final String[] KINDS = {"storage", "balls", "flee", "silent", "version", "safety", "spinlimit",
-                                           "star", "gym"};            // an alert's notification id = ID_ALERT0 + its place here
+                                           "star", "gym", "rocket", "rocketdone"};   // an alert's notification id = ID_ALERT0 + its place here (new ones at the end)
 
     /** True while the service lives (same process as the Activity, which asks before starting it again). */
     static volatile boolean running;
 
     /** One reading of the phone's files. */
     private static final class Reading {
-        long now, stateAgeMs, gymAgeMs, cullAgeMs;
-        boolean catchOn, spinOn, perfectOn, tapOn, gymOn, applesOn;
-        String state = "", gym = "", cull = "";
+        long now, stateAgeMs, gymAgeMs, cullAgeMs, rocketAgeMs;
+        boolean catchOn, spinOn, perfectOn, tapOn, gymOn, applesOn, rocketOn;
+        String state = "", gym = "", cull = "", rocket = "";
     }
 
     private NotificationManager nm;
@@ -169,7 +172,7 @@ public class StatusService extends Service {
         s.setShowBadge(false);
         nm.createNotificationChannel(s);
         NotificationChannel a = new NotificationChannel(CH_ALERTS, "Alerts", NotificationManager.IMPORTANCE_HIGH);
-        a.setDescription("Catching stopped, the Star Piece ran out, the gym run stopped");
+        a.setDescription("Catching stopped, the Star Piece ran out, a gym or Rocket run stopped or is done");
         a.enableVibration(true);
         nm.createNotificationChannel(a);
     }
@@ -204,7 +207,7 @@ public class StatusService extends Service {
         Reading r = read();
         if (full) {
             // It lives while a switch is on or a cull is in flight (its banners), and 30 minutes longer.
-            if (r.catchOn || r.spinOn || r.perfectOn || r.tapOn || r.gymOn || Logic.cullBusy(r.cull, r.cullAgeMs)) {
+            if (r.catchOn || r.spinOn || r.perfectOn || r.tapOn || r.gymOn || r.rocketOn || Logic.cullBusy(r.cull, r.cullAgeMs)) {
                 offSince = 0;
             } else if (offSince == 0) {
                 offSince = r.now;
@@ -244,6 +247,10 @@ public class StatusService extends Service {
         r.cull = Screen.readFile(Screen.CULL_STATUS);
         ms = new File(Screen.CULL_STATUS).lastModified();
         r.cullAgeMs = ms > 0 ? Math.max(0, r.now - ms) : -1;
+        r.rocketOn = on(Screen.ROCKETFLAG, null);            // Rocket Battle (1.11): its line in the shade, its alerts; no button (Android shows three)
+        r.rocket = Screen.readFile(Screen.ROCKET_STATUS);
+        ms = new File(Screen.ROCKET_STATUS).lastModified();
+        r.rocketAgeMs = ms > 0 ? Math.max(0, r.now - ms) : -1;
         return r;
     }
 
@@ -265,7 +272,8 @@ public class StatusService extends Service {
         boolean anyOn = r.catchOn || r.spinOn || r.perfectOn || r.tapOn || r.applesOn;
         long c = catcherOnTapMs, g = gymOnTapMs;
         String[] w = Logic.shade(anyOn, r.state, r.stateAgeMs, c > 0 ? Math.max(0, r.now - c) : -1,
-                                 r.gymOn, r.gym, r.gymAgeMs, g > 0 ? Math.max(0, r.now - g) : -1);
+                                 r.gymOn, r.gym, r.gymAgeMs, g > 0 ? Math.max(0, r.now - g) : -1,
+                                 r.rocketOn, r.rocket, r.rocketAgeMs);
         String n = note;
         if (n.length() > 0) {
             w[2] = w[2].length() > 0 ? n + "\n" + w[2] : n;
@@ -276,7 +284,7 @@ public class StatusService extends Service {
 
     private String signature(Reading r) {
         String[] w = words(r);
-        return w[0] + "|" + w[1] + "|" + w[2] + "|" + r.catchOn + r.spinOn + r.gymOn;
+        return w[0] + "|" + w[1] + "|" + w[2] + "|" + r.catchOn + r.spinOn + r.gymOn + r.rocketOn;
     }
 
     private Notification.Builder builder(String channel) {
@@ -329,7 +337,7 @@ public class StatusService extends Service {
     private void alerts(Reading r) {
         List<String[]> events;
         synchronized (alerts) {
-            events = alerts.step(r.now, r.state, r.stateAgeMs, r.gym, r.gymAgeMs);
+            events = alerts.step(r.now, r.state, r.stateAgeMs, r.gym, r.gymAgeMs, r.rocket, r.rocketAgeMs);
         }
         boolean enabled = prefs.getBoolean(K_ALERTS, true);
         for (int i = 0; i < events.size(); i++) {
