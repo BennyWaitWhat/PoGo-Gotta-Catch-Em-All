@@ -940,6 +940,45 @@ def hand_kept_moves(d, db='pokemon.db'):
         c.close()
 
 
+def hand_kept_carry():
+    """KEPT BY HAND STAYS KEPT THROUGH AN EVOLUTION (2026-12-04, Benny: "Fix everything"; open since 11-18, when the 64%
+    Eevee he had taken out of the pile evolved into a Leafeon with a NEW uid, went back into the pile and was released
+    with it). The entry of each such copy moves to the evolved copy (hand_kept_moves), the engine runs again, and the pass
+    says so. It only ever KEEPS a copy; nothing reaches the pile through this. Returns (rc, [new uids]): rc 0 = carry on,
+    2 = the engine did not run on the moved list (the pass stops before the audits and the sync). A list that cannot be
+    read is left to hand_kept_step, which stops the pass for it."""
+    try:
+        with open(HAND_KEPT, encoding='utf-8') as f:
+            d = json.load(f)
+        if not isinstance(d, dict):
+            return 0, []
+        moved = hand_kept_moves(d)
+    except FileNotFoundError:
+        return 0, []
+    except Exception as e:
+        say('hand kept: evolved copies not checked (%s: %s)' % (type(e).__name__, e))
+        return 0, []
+    if not moved:
+        return 0, []
+    for old, (nu, now) in moved.items():
+        ent = d.pop(old)
+        d[nu] = dict(ent if isinstance(ent, dict) else {}, evolved_from=old, now=now)
+    with open(HAND_KEPT + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(d, f, indent=0)
+    os.replace(HAND_KEPT + '.tmp', HAND_KEPT)
+    for scr in ('keep_policy.py', 'build_tagsets.py'):
+        p = subprocess.run([PY, os.path.join('system', 'scripts', scr)], capture_output=True, text=True,
+                           encoding='utf-8', errors='replace', timeout=900)
+        if p.returncode:
+            say('HAND KEPT: %s rc=%d -- %s. STOPPED before the audits and the sync' % (scr, p.returncode, ' | '.join(
+                ((p.stdout or '') + (p.stderr or '')).strip().splitlines()[-2:])[:300]))
+            return 2, []
+    say('hand kept: %d cop%s you kept by hand evolved and stay%s kept -- %s'
+        % (len(moved), 'y' if len(moved) == 1 else 'ies', 's' if len(moved) == 1 else '',
+           ', '.join('%s -> %s' % (d[nu].get('was') or '?', now) for nu, now in moved.values())[:400]))
+    return 0, sorted(nu for nu, _now in moved.values())
+
+
 def hand_kept_step():
     """WHAT HE UNTAGS STAYS (user 2026-11-12, after taking the same copies out of the Transfer tag twice in one night: "im
     just unclear on why youre removing unown", "i like my mr rime, those are hard to get"). A copy the last clean sync left
@@ -957,6 +996,10 @@ def hand_kept_step():
         pass
     if not keep_config.rule_enabled('hand_kept'):
         return 0
+    # first, and before every early return below: pokemon.db keeps a uid that left the bag for ONE walk only
+    _crc, _evolved = hand_kept_carry()
+    if _crc:
+        return _crc
     try:
         with open(PILE_ON_PHONE, encoding='utf-8') as f:
             last = [u for u in json.load(f)['uids'] if isinstance(u, str)]
@@ -993,18 +1036,7 @@ def hand_kept_step():
         say('HAND KEPT: %s cannot be read (%s: %s) -- STOPPED before the audits and the sync' % (HAND_KEPT, type(e).__name__, e))
         return 2
     new = [x for x in out if x[0] not in known]
-    # KEPT BY HAND STAYS KEPT THROUGH AN EVOLUTION (2026-12-04, Benny: "Fix everything"; open since 11-18, when the 64% Eevee
-    # he had taken out of the pile evolved into a Leafeon with a NEW uid, went back into the pile and was released with
-    # it). The entry moves to the evolved copy. It only ever KEEPS a copy; nothing reaches the pile through this.
-    try:
-        moved = hand_kept_moves(d)
-    except Exception as e:
-        say('hand kept: evolved copies not checked (%s: %s)' % (type(e).__name__, e))
-        moved = {}
-    for old, (nu, now) in moved.items():
-        ent = d.pop(old)
-        d[nu] = dict(ent if isinstance(ent, dict) else {}, evolved_from=old, now=now)
-    if new or moved:
+    if new:
         stamp = time.strftime('%Y-%m-%d %H:%M')
         for u, n, iv in new:
             d[u] = {'since': stamp, 'was': '%d%% %s' % (round((iv or 0) * 100 / 45), n)}
@@ -1018,14 +1050,9 @@ def hand_kept_step():
                 say('HAND KEPT: %s rc=%d -- %s. STOPPED before the audits and the sync' % (scr, p.returncode, ' | '.join(
                     ((p.stdout or '') + (p.stderr or '')).strip().splitlines()[-2:])[:300]))
                 return 2
-        if new:
-            say('hand kept: %d cop%s you took out of the Transfer tag stay%s kept from now on -- %s'
-                % (len(new), 'y' if len(new) == 1 else 'ies', 's' if len(new) == 1 else '',
-                   ', '.join(d[u]['was'] for u, _n, _iv in new)[:400]))
-        if moved:
-            say('hand kept: %d cop%s you kept by hand evolved and stay%s kept -- %s'
-                % (len(moved), 'y' if len(moved) == 1 else 'ies', 's' if len(moved) == 1 else '',
-                   ', '.join('%s -> %s' % (d[nu].get('was') or '?', now) for nu, now in moved.values())[:400]))
+        say('hand kept: %d cop%s you took out of the Transfer tag stay%s kept from now on -- %s'
+            % (len(new), 'y' if len(new) == 1 else 'ies', 's' if len(new) == 1 else '',
+               ', '.join(d[u]['was'] for u, _n, _iv in new)[:400]))
     try:
         with open(os.path.join('system', 'analysis', 'bag_count.json'), encoding='utf-8') as f:
             _ts = json.load(f).get('ts')
@@ -1033,7 +1060,7 @@ def hand_kept_step():
         _ts = None
     with open(HAND_STATE, 'w', encoding='utf-8') as f:
         json.dump({'bag_ts': _ts, 'new': [u for u, _n, _iv in new], 'still_tagged': len(here) - len(out), 'total': len(d),
-                   'evolved': sorted(nu for nu, _now in moved.values())}, f)
+                   'evolved': _evolved}, f)
     return 0
 
 
