@@ -54,8 +54,9 @@ A missing option file or nonsense in it = the default. The runner reads the opti
 - **Gym Battle goes first:** while `pogo_gym.on` is 1 (or a gym process is alive) no Rocket runner is started, and one at work
   leaves after its battle. `run_gym.sh` starts no gym runner beside a Rocket runner. Catch Rewards needs both off.
 - Pokemon GO off screen: nothing acts; after 60 s it lets go of the game and attaches again when the game is back.
-- Started while he is in a battle: it waits ("the battle on screen is yours") -- the bag is never read during a battle,
-  and without the bag there is no team. It starts by itself when that battle is over.
+- The first bag read waits for two things and never fails on them: he is in another app (the app itself, right after
+  the flip -- the game's thread stands still) and he is in a battle (the bag is never read during one). Only 25 s on
+  screen, with no battle, and still no answer is a STOPPED.
 - "The game closed" means the game's process is gone after the session was lost. The runner's own detach is never counted
   (frida reports it as `application-requested`; counted, every quick normal stop looked like a crash -- found 12-04).
 - The game is never started, stopped or restarted by any of this.

@@ -218,6 +218,28 @@ def rule_checks():
                 check(rr.went_away({"v": True}, 4242, time.time() - 5), "the game restarted (another pid) right after the attach: noted")
             finally:
                 rr.game_pid = was_pid
+
+            # the first bag read: he may be in another app (the app itself, right after the flip) or in a battle -- both are
+            # waited for; only 'on screen, no battle, and still no answer' is a failure
+            import threading
+            said = []
+            fr = lambda ev, scr, bat, leave=lambda: False: rr.first_roster(ev, scr, bat, leave, said.append, slice_s=0.05, need_s=0.5, off_s=1.5)
+            ev = threading.Event()
+            ev.set()
+            check(fr(ev, lambda: True, lambda: False) == "got", "the bag answers: got")
+            check(fr(threading.Event(), lambda: True, lambda: False) == "none", "on screen, no battle, no answer for the whole wait: that is the failure")
+            del said[:]
+            check(fr(threading.Event(), lambda: False, lambda: False) == "off" and said and "not on screen" in said[0],
+                  "off screen the whole time: no failure -- it lets go of the game, and the app's line says why")
+            ev, t0 = threading.Event(), time.time()
+            threading.Timer(0.95, ev.set).start()                     # off screen longer than the wait (0.8 s > 0.5 s), then back: the bag comes
+            check(fr(ev, lambda: time.time() - t0 > 0.8, lambda: False) == "got", "he looked at the app first (longer than the wait), then came back: got, never a stop")
+            ev, t0 = threading.Event(), time.time()
+            threading.Timer(0.95, ev.set).start()
+            del said[:]
+            check(fr(ev, lambda: True, lambda: time.time() - t0 < 0.8) == "got" and any("battle on screen is yours" in x for x in said),
+                  "started during his battle (longer than the wait): it waits for the battle, then got")
+            check(fr(threading.Event(), lambda: True, lambda: False, leave=lambda: True) == "leave", "the switch went off while it waited: it leaves")
         finally:
             rr.OPTF, (rr.S, rr.RUNF, rr.CRASHF, rr.STOPFILE) = was[0], was[1:]
 

@@ -1210,6 +1210,34 @@ def went_away(gone, pid, t_attach):
     return bool(gone["v"]) and not same
 
 
+def first_roster(ev, on_scr, in_battle, leave, say, slice_s=3.0, need_s=25.0, off_s=60.0):
+    """Wait for the first bag read (ev = its answer is here). Nothing answers while the game's thread stands still (he is
+    in another app -- the app itself, right after the flip), and the bag is never read during a battle: both are waited
+    for, neither is a failure. "got" = an answer is here; "leave" = the switch went off / the game went away; "off" = off
+    screen for off_s (let go of the game); "none" = need_s on screen with no battle, and still no answer."""
+    clean, t_last, off_since = 0.0, time.time(), None
+    while not ev.wait(slice_s):
+        now = time.time()
+        dt, t_last = now - t_last, now
+        if leave():
+            return "leave"
+        if not on_scr():
+            clean, off_since = 0.0, off_since or now
+            if now - off_since > off_s:
+                return "off"
+            say("Pokemon GO is not on screen -- waiting")
+            continue
+        off_since = None
+        if in_battle():
+            clean = 0.0
+            say("waiting: the battle on screen is yours -- Rocket Battle starts when it is over")
+            continue
+        clean += dt
+        if clean >= need_s:
+            return "none"
+    return "got"
+
+
 def teleport(lat, lng):
     return ch.adb("am start-foreground-service -n com.theappninjas.fakegpsjoystick/.service.OverlayService "
                   "-a theappninjas.gpsjoystick.TELEPORT --ef lat %.7f --ef lng %.7f" % (lat, lng)).strip()[-120:]
@@ -1729,15 +1757,19 @@ def main():
                 log("  %s %.6f,%.6f type=%s ch=%s (%s) inrange=%s fig=%s" % (r["fid"][:12], r["lat"], r["lng"], r["type"], r["ch"],
                                                                         rc.lineup_name(r["ch"]), r["inrange"], r["fig"]))
             return 0
-        t_r = time.time()
-        while not get_roster(25):                      # the bag is never read during a battle: one he is in comes first
-            in_battle = "CombatVNextBattleState" in (ex.state().get("chain") or "")
-            if gone["v"] or stop_wanted(a):
-                log("COMMAND stop (before the first battle)")
-                return 0
-            if box.get("roster_err") or not in_battle or time.time() - t_r > 600:
-                return out_stop("your Pokemon could not be read from the game (%s) -- ask Claude" % (box.get("roster_err") or "no answer in 25 s"))
-            tell("waiting: the battle on screen is yours -- Rocket Battle starts when it is over")
+        roster_ev.clear()
+        box.pop("roster_err", None)
+        ex.roster()
+        got = first_roster(roster_ev, on_screen, lambda: "CombatVNextBattleState" in (ex.state().get("chain") or ""),
+                           lambda: gone["v"] or stop_wanted(a), lambda w: tell("%s | %s" % (w, gtxt)))
+        if got == "leave":
+            log("COMMAND stop (before the first battle)")
+            return 0
+        if got == "off":
+            log("Pokemon GO off screen for 60 s -- letting go of the game (it attaches again when the game is back)")
+            return 0
+        if got == "none" or box.get("roster_err") or not rc.have_roster():
+            return out_stop("your Pokemon could not be read from the game (%s) -- ask Claude" % (box.get("roster_err") or "no answer in 25 s"))
         roster_at = time.time()
         here = where()
         log("you are at %s" % (here,))
