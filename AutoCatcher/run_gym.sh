@@ -52,6 +52,10 @@ root_id() { su -c 'id -u' 2>/dev/null; }
 # Catch Rewards (the app's one-shot reward catcher) is attached to the game: no gym runner is added to it. The same test
 # catcher_ctl.sh makes (11-18 16:06: two reward catchers on one game, and PoGo died three times in 100 s).
 rewards_alive() { ps -ef 2>/dev/null | grep -q '[r]eward_phone\.py'; }
+# A Rocket Battle runner (the app's Rocket Battle switch, run_rocket.sh) is still at work: no gym runner is added to it. Two
+# battle helpers never run in one game. Gym Battle outranks Rocket Battle -- that runner sees this switch, finishes its
+# battle and leaves by itself -- so this wait is one battle long at most.
+rocket_alive() { ps -ef 2>/dev/null | grep -q '[r]ocket_run\.py'; }
 # The offline check only (tools/test_gym_phone.py): a temp folder stands in for the phone. Nothing on the phone sets this.
 [ -n "${GYM_TEST_ENV:-}" ] && . "$GYM_TEST_ENV"
 S=$P/tools/gym_state
@@ -160,6 +164,7 @@ step_on() {
     status "another gym runner is already running on the phone -- left alone"; return
   done
   if rewards_alive; then status "waiting: Catch Rewards is running"; return; fi
+  if rocket_alive; then status "waiting: Rocket Battle is finishing its battle"; return; fi
   if [ $((t - gcheck)) -ge "$GAME_EVERY" ]; then gcheck=$t; if game_up; then gup=1; else gup=0; fi; fi
   if [ "$gup" != 1 ]; then status "the game is closed -- the runner attaches when you open it"; return; fi
   if [ $((t - ended_at)) -lt "$GAP" ]; then status "starting again in a moment"; return; fi

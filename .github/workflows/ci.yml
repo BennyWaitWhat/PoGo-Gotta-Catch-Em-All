@@ -65,6 +65,8 @@ jobs:
           python AutoCatcher/tools/test_gym_awareness.py
           python AutoCatcher/tools/gym_status.py --selftest
           python AutoCatcher/tools/test_gym_phone.py
+          python AutoCatcher/tools/rocket_counters.py --selftest
+          python AutoCatcher/tools/test_rocket_phone.py
           python AutoCatcher/tools/catcher_yield_sim.py
           python AutoCatcher/tools/catcher_apple_sim.py
           python AutoCatcher/tools/catcher_why_sim.py

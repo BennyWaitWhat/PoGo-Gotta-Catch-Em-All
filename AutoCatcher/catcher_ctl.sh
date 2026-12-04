@@ -50,6 +50,30 @@ DUSTFLAG=/data/local/tmp/pogo_dust.on
 # when this file holds a time it has not carried out yet (catch_loop_fast.counters_tick, read every second). The verb
 # writes the tap's time (epoch seconds) and NOTHING else: it starts, stops and switches nothing, catcher running or not.
 COUNTREQ=/data/local/tmp/pogo_counters.req
+# Rocket Battle (app 1.11; Benny 2026-12-04: "add this feature as a button within the autocatcher app. with options"): the
+# Rocket runner of 12-02/03 -- jump to Team GO Rocket, win the fastest way, catch the shadow Pokemon, repeat -- ON the
+# phone under its own supervisor, run_rocket.sh, which lives while this flag holds 1 and leaves by itself when it goes off
+# (the runner reads the flag too: it finishes the battle in progress, then lets go of the game).
+#   rocket-on  = write the flag ONLY WHEN IT IS NOT ALREADY 1 (the file's time is the run's identity: the runner's counters
+#                start from 0 at each real flip, and a tap that is sent twice must not reset them), then start the
+#                supervisor if it is not alive.
+#   rocket-off = write the flag and NOTHING else. Never a kill of anything Rocket from here (see GYMFLAG: same rule).
+# Its options are flag-only files the runner reads between battles; like the berries flag they start, stop and switch nothing:
+#   target  all | leaders | grunts      all = every grunt and leader; leaders = only the grunts a Rocket Radar needs, then the
+#                                       leader ("no extra battles"); grunts = no leader, no Rocket Radar used
+#   stop    a whole number              stop after N wins (leaders mode: N leaders beaten); 0 = no count
+#   range   metres (a whole number)     how far it may jump to a Rocket stop; 0 = no jumps: only stops already in reach
+#   buddy   1 | 0                       1 = the buddy fights last (slot 3); 0 = the three best
+#   quick   1 | 0                       1 = the charged-move minigame ends as soon as it is Excellent; 0 = it runs out
+# Gym Battle outranks it: while the gym flag is on (or a gym process is alive) the supervisor starts no Rocket runner, and a
+# runner at work leaves after its battle. The catcher stays blind to all of it, as with the gym verbs.
+ROCKETFLAG=/data/local/tmp/pogo_rocket.on
+ROCKETRUN="$HOME/pogo/run_rocket.sh"
+RTARGET=/data/local/tmp/pogo_rocket_target.on
+RSTOP=/data/local/tmp/pogo_rocket_stop.on
+RRANGE=/data/local/tmp/pogo_rocket_range.on
+RBUDDY=/data/local/tmp/pogo_rocket_buddy.on
+RQUICK=/data/local/tmp/pogo_rocket_quick.on
 
 # [c]/[r] trick: the patterns never match this grep's own cmdline (avoids the pgrep self-match false positive).
 # The supervisor (run_catch.sh) counts as running: it is alive while it waits for the game.
@@ -60,6 +84,10 @@ flag_on() { [ "$(cat "$1" 2>/dev/null | tr -d '[:space:]')" = "1" ]; }
 berry_mode() { b=$(cat "$BERRYFLAG" 2>/dev/null | tr -d '[:space:]'); case "$b" in 1|pinap|razz) echo "$b" ;; *) echo 0 ;; esac; }
 # What the high-stardust flag says: its whole number, anything else (or no file) = 0 (everything).
 dust_mode() { d=$(cat "$DUSTFLAG" 2>/dev/null | tr -d '[:space:]'); case "$d" in ''|*[!0-9]*|????????*) echo 0 ;; *) echo "$((10#$d))" ;; esac; }
+
+# What a Rocket option file says, the way the runner reads it: a missing file or nonsense = the default.
+rocket_target() { r=$(cat "$RTARGET" 2>/dev/null | tr -d '[:space:]'); case "$r" in leaders|grunts) echo "$r" ;; *) echo all ;; esac; }
+rocket_num() { r=$(cat "$1" 2>/dev/null | tr -d '[:space:]'); case "$r" in ''|*[!0-9]*|???????*) echo "$2" ;; *) echo "$((10#$r))" ;; esac; }   # rocket_num <file> <default>
 
 # AUDIT: every flag transition is logged with the verb that caused it, so a toggle that silently
 # flips off can be traced to its cause instead of guessed at.
@@ -156,14 +184,28 @@ start_gym() {
   return 0
 }
 
+# The Rocket supervisor is alive / start it: the gym pair's twins. It never stops or kills anything.
+rocket_running() { ps -ef 2>/dev/null | grep -qE "[r]un_rocket\.sh"; }
+start_rocket() {
+  [ -f "$ROCKETRUN" ] || return 0
+  rocket_running && return 0
+  am startservice --user 0 \
+    -n com.termux/com.termux.app.RunCommandService \
+    -a com.termux.RUN_COMMAND \
+    --es com.termux.RUN_COMMAND_PATH "$PREFIX/bin/bash" \
+    --esa com.termux.RUN_COMMAND_ARGUMENTS "$ROCKETRUN" \
+    --ez com.termux.RUN_COMMAND_BACKGROUND true >/dev/null 2>&1
+  return 0
+}
+
 # keep the host process alive while EITHER feature is on; shut down only when both are off
 reconcile() {
   if flag_on "$CATCHFLAG" || flag_on "$SPINFLAG" || flag_on "$TAPFLAG" || flag_on "$PERFFLAG" || flag_on "$APPLEFLAG"; then start_proc; else stop_proc; fi
 }
 
-# Each supervisor by its switch: the catcher while one of its five switches is on, the gym runner while its switch is
-# on. The boot hook's work, and the last thing a reward run does.
-settle() { reconcile; if flag_on "$GYMFLAG"; then start_gym; fi; }
+# Each supervisor by its switch: the catcher while one of its five switches is on, the gym runner and the Rocket runner
+# while theirs is on. The boot hook's work, and the last thing a reward run does.
+settle() { reconcile; if flag_on "$GYMFLAG"; then start_gym; fi; if flag_on "$ROCKETFLAG"; then start_rocket; fi; }
 
 # ---- NEVER TWO GAME CLIENTS ------------------------------------------------------------------------------------------
 # The reward catcher needs the game to ITSELF: the auto-catcher, the gym runner and a second reward catcher are each
@@ -189,6 +231,8 @@ reward_running() { ps -ef 2>/dev/null | grep -qE "[r]eward_phone\.py"; }
 # A gym process is alive on this phone: the supervisor (it can start a runner at any moment), a runner (it outlives its
 # supervisor while it unloads), or run_gym.sh --preflight, whose second half attaches to the game as well.
 gym_busy() { ps -ef 2>/dev/null | grep -qE "[r]un_gym\.sh|[g]ym_run\.py"; }
+# The same for Rocket Battle: its supervisor, a runner, or run_rocket.sh --preflight.
+rocket_busy() { ps -ef 2>/dev/null | grep -qE "[r]un_rocket\.sh|[r]ocket_run\.py"; }
 # In flight = the marker is younger than 15 min AND (reward_phone.py is alive OR the marker is younger than 30 s: a run
 # parks the catcher before its python starts, and makes its marker young again for its last seconds). Any other marker
 # is stale -- its run died without cleaning up, or has hung for 15 min -- and is removed here, with a line in flags.log,
@@ -278,6 +322,19 @@ case "$1" in
   gym-off)    setflag "$GYMFLAG" 0 "gym-off" ;;   # the flag ONLY: run_gym.sh sees it and stops by itself (see GYMFLAG)
   gym-order)    setflag "$GYMOBOFLAG" 0 "gym-order" ;;      # the flag only: the gym runner reads it between battles
   gym-onebyone) setflag "$GYMOBOFLAG" 1 "gym-onebyone" ;;
+  rocket-on)  flag_on "$ROCKETFLAG" || setflag "$ROCKETFLAG" 1 "rocket-on"; held "the Rocket runner starts when it ends" || start_rocket ;;
+  rocket-off) setflag "$ROCKETFLAG" 0 "rocket-off" ;;   # the flag ONLY: run_rocket.sh and the runner see it and stop by themselves
+  rocket-target-all|rocket-target-leaders|rocket-target-grunts) setflag "$RTARGET" "${1#rocket-target-}" "$1" ;;   # the options: the file only
+  rocket-buddy-on)  setflag "$RBUDDY" 1 "rocket-buddy-on" ;;
+  rocket-buddy-off) setflag "$RBUDDY" 0 "rocket-buddy-off" ;;
+  rocket-quick-on)  setflag "$RQUICK" 1 "rocket-quick-on" ;;
+  rocket-quick-off) setflag "$RQUICK" 0 "rocket-quick-off" ;;
+  rocket-stop-*|rocket-range-*)                                  # rocket-stop-4 / rocket-range-2500: a whole number, nothing else
+              n=${1##*-}
+              case "$n" in
+                ''|*[!0-9]*|???????*) echo "usage: catcher_ctl.sh rocket-stop-<whole number> | rocket-range-<metres>" ;;
+                *) case "$1" in rocket-stop-*) setflag "$RSTOP" "$((10#$n))" "$1" ;; *) setflag "$RRANGE" "$((10#$n))" "$1" ;; esac ;;
+              esac ;;
   berries-off)   setflag "$BERRYFLAG" 0 "berries-off" ;;        # the flag only: the catcher reads it every second
   berries-pinap) setflag "$BERRYFLAG" pinap "berries-pinap" ;;
   berries-razz)  setflag "$BERRYFLAG" razz "berries-razz" ;;
@@ -307,6 +364,13 @@ case "$1" in
       note "rewards: not run, Gym Battle is on or a gym process is alive"
       exit 0
     fi
+    if flag_on "$ROCKETFLAG" || rocket_busy; then
+      if flag_on "$ROCKETFLAG"; then t="Rocket Battle is on: switch it off first"; else t="Rocket Battle is still running: tap again when it has stopped"; fi
+      t="$t @ $(date +%H:%M:%S)"
+      { echo "$t" > "$RWSTAT"; } 2>/dev/null || mkflag "$RWSTAT" "'$t'"
+      note "rewards: not run, Rocket Battle is on or a Rocket process is alive"
+      exit 0
+    fi
     mkdir "$RWMARK" 2>/dev/null || reward_refuse   # atomic: of two taps that both got this far, one makes it
     OWNMARK=1
     { echo "queued $(date +%H:%M:%S)" > "$RWSTAT"; } 2>/dev/null || mkflag "$RWSTAT" queued
@@ -327,6 +391,6 @@ case "$1" in
     settle
     ;;
   toggle)     if flag_on "$CATCHFLAG"; then echo 0 > "$CATCHFLAG"; else echo 1 > "$CATCHFLAG"; fi; held "$LATER" || reconcile ;;
-  status)     echo "proc=$(running && echo up || echo down) catch=$(flag_on "$CATCHFLAG" && echo 1 || echo 0) spin=$(flag_on "$SPINFLAG" && echo 1 || echo 0) perfect=$(flag_on "$PERFFLAG" && echo 1 || echo 0) tap=$(flag_on "$TAPFLAG" && echo 1 || echo 0) apples=$(flag_on "$APPLEFLAG" && echo 1 || echo 0) gym=$(flag_on "$GYMFLAG" && echo 1 || echo 0) gymmode=$(flag_on "$GYMOBOFLAG" && echo onebyone || echo order) berries=$(berry_mode) dust=$(dust_mode)" ;;
-  *) echo "usage: catcher_ctl.sh start|stop|restart|reconcile|catch-on|catch-off|spin-on|spin-off|perfect-on|perfect-off|tap-on|tap-off|apples-on|apples-off|gym-on|gym-off|gym-order|gym-onebyone|berries-off|berries-pinap|berries-razz|berries-on|dust-off|dust-on|dust-<N>|counters-reset|rewards|toggle|status" ;;
+  status)     echo "proc=$(running && echo up || echo down) catch=$(flag_on "$CATCHFLAG" && echo 1 || echo 0) spin=$(flag_on "$SPINFLAG" && echo 1 || echo 0) perfect=$(flag_on "$PERFFLAG" && echo 1 || echo 0) tap=$(flag_on "$TAPFLAG" && echo 1 || echo 0) apples=$(flag_on "$APPLEFLAG" && echo 1 || echo 0) gym=$(flag_on "$GYMFLAG" && echo 1 || echo 0) gymmode=$(flag_on "$GYMOBOFLAG" && echo onebyone || echo order) berries=$(berry_mode) dust=$(dust_mode) rocket=$(flag_on "$ROCKETFLAG" && echo 1 || echo 0) rtarget=$(rocket_target) rstop=$(rocket_num "$RSTOP" 0) rrange=$(rocket_num "$RRANGE" 2500) rbuddy=$(rocket_num "$RBUDDY" 1) rquick=$(rocket_num "$RQUICK" 1)" ;;
+  *) echo "usage: catcher_ctl.sh start|stop|restart|reconcile|catch-on|catch-off|spin-on|spin-off|perfect-on|perfect-off|tap-on|tap-off|apples-on|apples-off|gym-on|gym-off|gym-order|gym-onebyone|rocket-on|rocket-off|rocket-target-all|rocket-target-leaders|rocket-target-grunts|rocket-stop-<N>|rocket-range-<M>|rocket-buddy-on|rocket-buddy-off|rocket-quick-on|rocket-quick-off|berries-off|berries-pinap|berries-razz|berries-on|dust-off|dust-on|dust-<N>|counters-reset|rewards|toggle|status" ;;
 esac

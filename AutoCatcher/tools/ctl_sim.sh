@@ -20,13 +20,14 @@ cat > "$B/am" <<'EOF'
 #!/bin/bash
 M="$SB/termux/home/pogo/.reward.run"; L="$SB/termux/home/pogo/.ctl.lock"
 m=no; [ -d "$M" ] && m=yes
-echo "am $*" >> "$CALLS"; echo "am $(echo "$*" | grep -oE 'run_(catch|gym)\.sh' | head -n 1) marker=$m" >> "$ORDER"
+echo "am $*" >> "$CALLS"; echo "am $(echo "$*" | grep -oE 'run_(catch|gym|rocket)\.sh' | head -n 1) marker=$m" >> "$ORDER"
 a=none; [ -d "$L" ] && a=$(( $(date +%s) - $(date -r "$L" +%s) )); [ -f "$L" ] && a=file
 echo "$a" > "$SB/lock_at_am.txt"   # how old the lock is when a supervisor is started
 if [ -f "$SB/marker_on_am" ]; then rm -f "$SB/marker_on_am"; mkdir -p "$M"; fi   # another run makes its marker right now
 if [ -f "$SB/am_works" ]; then     # the supervisor it was asked to start is alive from now on
   case "$*" in
     *run_gym.sh*)   echo "u0_a762  5151  1  0 15:00 ?  00:00:01 bash $SB/termux/home/pogo/run_gym.sh" >> "$SB/ps.txt" ;;
+    *run_rocket.sh*) echo "u0_a762  7171  1  0 15:00 ?  00:00:01 bash $SB/termux/home/pogo/run_rocket.sh" >> "$SB/ps.txt" ;;
     *run_catch.sh*) echo "u0_a762  4242  1  0 15:00 ?  00:00:01 bash $SB/termux/home/pogo/run_catch.sh" >> "$SB/ps.txt" ;;
   esac
 fi
@@ -157,14 +158,14 @@ for v in berries-off:0 berries-pinap:pinap berries-razz:razz berries-on:1; do
 done
 # S. status: read only
 clean; flags 1 1 0 0 1 0 pinap; rm -f "$SB/tmp/pogo_dust.on"; ps_is "$CATCHER_PS"; quiet status; total "S status: no call at all" 0
-is "S line (no dust file = 0)" "$out" "proc=up catch=1 spin=1 perfect=0 tap=0 apples=1 gym=0 gymmode=order berries=pinap dust=0"
+is "S line (no dust file = 0)" "$out" "proc=up catch=1 spin=1 perfect=0 tap=0 apples=1 gym=0 gymmode=order berries=pinap dust=0 rocket=0 rtarget=all rstop=0 rrange=2500 rbuddy=1 rquick=1"
 # L. Stardust-only verbs: the flag only, a whole number only
 clean; flags 1 1 0 0 1 0 pinap; ps_is "$CATCHER_PS"; echo 0 > "$SB/tmp/pogo_dust.on"
 for v in dust-500:500 dust-off:0 dust-on:1 dust-1000:1000 dust-abc:1000 dust-:1000 dust-99999999:1000 dust-5x:1000 dust-007:7 dust-700:700; do
   quiet "${v%%:*}"; is "L ${v%%:*}: the file, no call" "$(flag dust)|$(count "$CALLS")|$rc" "${v##*:}|0|0"
 done
-quiet status; is "L status says dust=700" "$out" "proc=up catch=1 spin=1 perfect=0 tap=0 apples=1 gym=0 gymmode=order berries=pinap dust=700"
-echo junk > "$SB/tmp/pogo_dust.on"; quiet status; is "L a file that is not a number reads as 0" "${out##* }" "dust=0"
+quiet status; is "L status says dust=700" "$out" "proc=up catch=1 spin=1 perfect=0 tap=0 apples=1 gym=0 gymmode=order berries=pinap dust=700 rocket=0 rtarget=all rstop=0 rrange=2500 rbuddy=1 rquick=1"
+echo junk > "$SB/tmp/pogo_dust.on"; quiet status; is "L a file that is not a number reads as 0" "$(echo "$out" | grep -oE 'dust=[^ ]*')" "dust=0"
 clean; flags 0 0 0 0 0 0 0; ps_is; echo 0 > "$SB/tmp/pogo_dust.on"; quiet dust-500; total "L dust-500 with everything off: no call (a dust verb starts nothing)" 0
 # R. Reset counters (app 1.7): the tap's time goes into the request file, and nothing else happens
 REQ="$SB/tmp/pogo_counters.req"
@@ -274,7 +275,7 @@ for v in gym-off:gym:0 berries-razz:berries:razz dust-700:dust:700; do
   if [ "$(flag "$f")" = "$want" ] && [ "$(count "$CALLS")" = 0 ] && [ "$(count "$SB/sleeps.log")" = 0 ] && ! grep -q "in flight" "$FLOG"; then ok "R2 $verb: its flag as always, and no wait for the lock"; else bad "R2 $verb: flag=$(flag "$f")"; fi
 done
 clean; flags 1 1 0 0 1 0 pinap; echo 0 > "$SB/tmp/pogo_dust.on"; ps_is "$CATCHER_PS"; mark 5; mkdir "$LOCKD"; quiet status
-is "R2 status during a run: its line, at once" "$out|$(count "$SB/sleeps.log")" "proc=up catch=1 spin=1 perfect=0 tap=0 apples=1 gym=0 gymmode=order berries=pinap dust=0|0"
+is "R2 status during a run: its line, at once" "$out|$(count "$SB/sleeps.log")" "proc=up catch=1 spin=1 perfect=0 tap=0 apples=1 gym=0 gymmode=order berries=pinap dust=0 rocket=0 rtarget=all rstop=0 rrange=2500 rbuddy=1 rquick=1|0"
 if [ -d "$LOCKD" ]; then ok "R2 status leaves the run's lock alone"; else bad "R2 status removed the lock"; fi
 
 echo "== R3-R5: when a marker counts"
@@ -349,7 +350,7 @@ if [ -d "$MARK" ]; then ok "R10 a marker that another run makes while this one e
 
 echo "== R11-R18: the lock, and the moments around a run's start and end"
 clean; flags 1 1 0 0 1 0 pinap; echo 0 > "$SB/tmp/pogo_dust.on"; ps_is "$CATCHER_PS"; mkdir "$LOCKD"; quiet status
-is "R11 the lock is held by another verb: 39 half-second waits, then it answers anyway" "$(grep -c '^sleep 0.5$' "$SB/sleeps.log")|$out" "39|proc=up catch=1 spin=1 perfect=0 tap=0 apples=1 gym=0 gymmode=order berries=pinap dust=0"
+is "R11 the lock is held by another verb: 39 half-second waits, then it answers anyway" "$(grep -c '^sleep 0.5$' "$SB/sleeps.log")|$out" "39|proc=up catch=1 spin=1 perfect=0 tap=0 apples=1 gym=0 gymmode=order berries=pinap dust=0 rocket=0 rtarget=all rstop=0 rrange=2500 rbuddy=1 rquick=1"
 if [ -d "$LOCKD" ]; then ok "R11 ... and the other verb's lock is still there"; else bad "R11 it removed a lock it did not hold"; fi
 clean; flags 0 1 0 0 1 0 pinap; ps_is "$CATCHER_PS"; mkdir "$LOCKD"; : > "$SB/marker_on_sleep"; quiet catch-on
 if [ "$(count "$CALLS")" = 0 ] && [ "$(flag catch)" = 1 ] && [ -d "$LOCKD" ] && grep -q "catch-on: reward run in flight: flag only" "$FLOG"; then ok "R12 a run starts while catch-on waits for the lock: it looks again and is flag only"; else bad "R12 catch-on"; fi
@@ -374,7 +375,69 @@ if [ "$(count "$CALLS")" = 0 ] && [ "$(flag catch)" = 1 ] && [ "$(grep -c 'catch
   ok "R18 ... unless the next run is in flight by then: flag only again"
 else bad "R18 calls=$(count "$CALLS")"; fi
 
+echo "== Rocket Battle (app 1.11): the switch, its options, the reward run"
+ROCKETRUN="$P/run_rocket.sh"
+ROCKET_PS="u0_a762  7171  1  0 15:00 ?  00:00:01 bash $P/run_rocket.sh
+u0_a762  7172  7171  5 15:00 ?  00:01:01 python3.14 -u tools/rocket_run.py --switch /x/pogo_rocket.on --status /x/pogo_rocket_status.txt"
+ROCKET_RUNNER_PS="u0_a762  7172  1  5 15:00 ?  00:01:01 python3.14 -u tools/rocket_run.py --switch /x/pogo_rocket.on --status /x/pogo_rocket_status.txt"
+rfiles() { rm -f "$SB"/tmp/pogo_rocket*.on; }
+# RA. rocket-on, no run_rocket.sh on the phone yet: the flag is written, nothing is started, exit 0
+clean; flags 1 1 0 0 1 0 pinap; rfiles; rm -f "$ROCKETRUN"; ps_is "$CATCHER_PS"; quiet rocket-on
+total "RA rocket-on with no run_rocket.sh on the phone: no call at all" 0; is "RA flag and exit" "$(flag rocket)|$rc" "1|0"
+# RB. rocket-on, run_rocket.sh there, no supervisor alive: exactly one start, of run_rocket.sh, and nothing else
+clean; flags 1 1 0 0 1 0 pinap; rfiles; echo '#!/bin/bash' > "$ROCKETRUN"; ps_is "$CATCHER_PS"; quiet rocket-on
+expect "RB rocket-on: one am start of run_rocket.sh" 1 "^am startservice .*RUN_COMMAND_ARGUMENTS [^ ]*/run_rocket\.sh "; total "RB nothing else" 1
+logged "RB the flip is in flags.log" "rocket-on: pogo_rocket.on .*-> 1"
+# RC. rocket-on, supervisor already alive: no second start
+clean; rfiles; echo 1 > "$SB/tmp/pogo_rocket.on"; ps_is "$CATCHER_PS" "$ROCKET_PS"; quiet rocket-on; total "RC rocket-on with the supervisor alive: no call at all" 0
+# RD. rocket-on while the switch already holds 1: the file is NOT written again (its time is the run's identity: the runner's
+#     counters start from 0 only at a real flip), and the supervisor is still started when it is not alive
+clean; rfiles; echo 1 > "$SB/tmp/pogo_rocket.on"; touch -d "@$(( $(date +%s) - 500 ))" "$SB/tmp/pogo_rocket.on"; m1=$(date -r "$SB/tmp/pogo_rocket.on" +%s)
+ps_is "$CATCHER_PS"; quiet rocket-on; m2=$(date -r "$SB/tmp/pogo_rocket.on" +%s)
+is "RD a second rocket-on leaves the switch file's time alone" "$m2" "$m1"; expect "RD ... and still starts the supervisor that is not alive" 1 "run_rocket\.sh"
+# RE. rocket-off with the Rocket runner alive: the flag is written and NOTHING else (no pkill, no kill, no am)
+clean; ps_is "$CATCHER_PS" "$ROCKET_PS"; quiet rocket-off; total "RE rocket-off: no call at all" 0; is "RE flag" "$(flag rocket)" 0
+# RF. the options: the file only, the value as the runner reads it, nonsense refused
+clean; flags 1 1 0 0 1 0 pinap; rfiles; ps_is "$CATCHER_PS" "$ROCKET_PS"
+for v in rocket-target-leaders:target:leaders rocket-target-grunts:target:grunts rocket-target-all:target:all rocket-target-bogus:target:all \
+         rocket-stop-4:stop:4 rocket-stop-abc:stop:4 rocket-stop-:stop:4 rocket-stop-007:stop:7 rocket-stop-9999999:stop:7 rocket-stop-0:stop:0 \
+         rocket-range-0:range:0 rocket-range-500:range:500 rocket-range-5x:range:500 rocket-range-2500:range:2500 \
+         rocket-buddy-off:buddy:0 rocket-buddy-on:buddy:1 rocket-quick-off:quick:0 rocket-quick-on:quick:1; do
+  verb=${v%%:*}; rest=${v#*:}; quiet "$verb"
+  is "RF $verb: the file, no call" "$(flag "rocket_${rest%%:*}")|$(count "$CALLS")|$rc" "${rest##*:}|0|0"
+done
+quiet rocket-target-leaders; quiet rocket-stop-4; quiet rocket-range-0; quiet rocket-buddy-off; quiet status
+is "RF status says the Rocket options" "$(echo "$out" | grep -oE 'rocket=.*')" "rocket=0 rtarget=leaders rstop=4 rrange=0 rbuddy=0 rquick=1"
+echo junk > "$SB/tmp/pogo_rocket_range.on"; echo junk > "$SB/tmp/pogo_rocket_target.on"; quiet status
+is "RF nonsense in an option file reads as the default" "$(echo "$out" | grep -oE 'rtarget=[^ ]* rstop=[^ ]* rrange=[^ ]*')" "rtarget=all rstop=4 rrange=2500"
+clean; flags 0 0 0 0 0 0 0; rfiles; ps_is; quiet rocket-stop-10; total "RF an option verb with everything off: no call (it starts nothing)" 0
+# RG. the boot hook with catch on (catcher alive) and Rocket on, supervisor not alive: starts run_rocket.sh, leaves the catcher
+clean; flags 1 0 0 0 0 0 pinap; rfiles; echo 1 > "$SB/tmp/pogo_rocket.on"; echo '#!/bin/bash' > "$ROCKETRUN"; ps_is "$CATCHER_PS"; quiet reconcile
+expect "RG boot hook: one am start of run_rocket.sh" 1 "run_rocket\.sh"; total "RG nothing else" 1
+# RH. the boot hook with Rocket off: no Rocket start
+clean; flags 1 0 0 0 0 0 pinap; rfiles; echo 0 > "$SB/tmp/pogo_rocket.on"; ps_is "$CATCHER_PS"; quiet reconcile; expect "RH boot hook, Rocket off: nothing names rocket" 0 "rocket"
+# RI. Catch Rewards while Rocket Battle is on: not run, the app's line says why, the catcher is not parked
+clean; flags 1 1 0 0 1 0 pinap; rfiles; echo 1 > "$SB/tmp/pogo_rocket.on"; ps_is "$CATCHER_PS" "$ROCKET_PS"; quiet rewards
+total "RI rewards with Rocket Battle on: no call at all" 0; is "RI the app's line" "$(said)" "Rocket Battle is on: switch it off first"; nothing_left "RI no marker, no lock"
+# RJ. ... and while only a Rocket runner is still letting go (the switch already off)
+clean; flags 1 1 0 0 1 0 pinap; rfiles; echo 0 > "$SB/tmp/pogo_rocket.on"; ps_is "$CATCHER_PS" "$ROCKET_RUNNER_PS"; quiet rewards
+total "RJ rewards with a Rocket runner alive: no call at all" 0; is "RJ the app's line" "$(said)" "Rocket Battle is still running: tap again when it has stopped"
+# RK. rocket-on while a reward run is in flight: the flag only, nothing is started (the run's end starts it)
+clean; flags 1 1 0 0 1 0 pinap; rfiles; echo '#!/bin/bash' > "$ROCKETRUN"; ps_is "$CATCHER_PS" "$REWARD_PS"; mark 40; quiet rocket-on
+total "RK rocket-on during a reward run: no call at all" 0; is "RK the flag is written" "$(flag rocket)" 1
+logged "RK flags.log says flag only" "rocket-on: reward run in flight: flag only -- the Rocket runner starts when it ends"
+# RL. the catcher's stop names only its own two processes with the Rocket processes alive
+clean; flags 0 0 0 0 0 0 0; rfiles; echo 1 > "$SB/tmp/pogo_rocket.on"; ps_is "$ROCKET_PS"; quiet reconcile
+expect "RL no -9 (the Rocket processes do not count as the catcher)" 0 "pkill -9"; expect "RL nothing kills rocket" 0 "pkill.*rocket"
+rfiles; rm -f "$ROCKETRUN"
+
 echo "== the process patterns"
+for line in "bash /x/pogo/run_rocket.sh" "python3.14 -u tools/rocket_run.py --switch /x"; do
+  if echo "$line" | grep -qE "[c]atch_phone\.py|[r]un_catch\.sh"; then bad "running() matches: $line"; else ok "running() does not match: $line"; fi
+  if echo "$line" | grep -qE "[r]un_gym\.sh|[g]ym_run\.py"; then bad "gym_busy() matches: $line"; else ok "gym_busy() does not match: $line"; fi
+done
+if echo "python3.14 -u tools/rocket_run.py" | grep -qE "[r]un_rocket\.sh"; then bad "rocket_running() matches rocket_run.py"; else ok "rocket_running() does not match rocket_run.py (only the supervisor counts)"; fi
+if echo "bash /x/pogo/run_gym.sh" | grep -qE "[r]un_rocket\.sh|[r]ocket_run\.py"; then bad "rocket_busy() matches run_gym.sh"; else ok "rocket_busy() does not match run_gym.sh"; fi
 for line in "bash /x/pogo/run_gym.sh" "python3.14 tools/gym_run.py --phone"; do
   if echo "$line" | grep -qE "[c]atch_phone\.py|[r]un_catch\.sh"; then bad "running() matches: $line"; else ok "running() does not match: $line"; fi
 done
