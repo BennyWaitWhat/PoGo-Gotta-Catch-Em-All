@@ -70,7 +70,10 @@ for l in sys.stdin:
     if m and ts and m.group(1) == "com.nianticlabs.pokemongo" and ts[:11] >= since:   # shortcut: MM-DD as text, like the crash filter
         note = (" -- closed by hand, not a crash" if m.group(3) == "REMOVE TASK" else " -- A CRASH" if "CRASH" in m.group(2)
                 else " -- killed (signal 9): how Pokemod ends the game before it starts it again; not a crash" if (m.group(2), m.group(4)) == ("SIGNALED", "9")
-                else " -- killed (signal %s)" % m.group(4) if m.group(2) == "SIGNALED" else "")
+                else " -- A CRASH (signal %s: the process died on a fault and Android wrote no crash report)" % m.group(4) if m.group(2) == "SIGNALED" and m.group(4) in ("4", "6", "7", "8", "11")
+                else " -- killed (signal %s)" % m.group(4) if m.group(2) == "SIGNALED"
+                else " -- Android ended it in the background (it was frozen and its message buffer filled up); not a crash" if m.group(2) == "FREEZER"
+                else " -- Android ended it in the background for its CPU use; not a crash" if m.group(2) == "EXCESSIVE RESOURCE USAGE" else "")
         rows.append("  %s pid %s: %s%s%s" % (ts, pid, m.group(2), "" if m.group(3) == "UNKNOWN" else " / " + m.group(3), note))
     if m:
         ts = None
@@ -229,6 +232,17 @@ case "${1:-}" in
     E=$(printf '%s\n' ' timestamp=2026-11-15 00:10:29.000 pid=8757 realUid=1 user=0' \
           ' process=com.nianticlabs.pokemongo reason=2 (SIGNALED) subreason=0 (UNKNOWN) status=9' | exits 11-15 00:01)
     [ "$E" = "  11-15 00:10:29 pid 8757: SIGNALED -- killed (signal 9): how Pokemod ends the game before it starts it again; not a crash" ] || bad "the exit-record reader on a signal-9 kill: $E"
+    # (2026-12-04) a death on a fault signal is A CRASH though the crash log is empty (12-02 22:32, signal 11); Android's
+    # two background kills are named as that (12-01 EXCESSIVE CPU x3, 12-03 FREEZER x2 read like crashes without a note)
+    E=$(printf '%s\n' ' timestamp=2026-12-03 22:08:57.000 pid=2763 realUid=1 user=0' \
+          ' process=com.nianticlabs.pokemongo reason=14 (FREEZER) subreason=31 (FREEZER BINDER ASYNC FULL) status=0' \
+          ' timestamp=2026-12-02 22:32:48.389 pid=32047 realUid=1 user=0' \
+          ' process=com.nianticlabs.pokemongo reason=2 (SIGNALED) subreason=0 (UNKNOWN) status=11' \
+          ' timestamp=2026-12-01 15:54:16.000 pid=13260 realUid=1 user=0' \
+          ' process=com.nianticlabs.pokemongo reason=9 (EXCESSIVE RESOURCE USAGE) subreason=7 (EXCESSIVE CPU USAGE) status=0' | exits 12-01 00:00)
+    [ "$E" = "  12-01 15:54:16 pid 13260: EXCESSIVE RESOURCE USAGE / EXCESSIVE CPU USAGE -- Android ended it in the background for its CPU use; not a crash
+  12-02 22:32:48 pid 32047: SIGNALED -- A CRASH (signal 11: the process died on a fault and Android wrote no crash report)
+  12-03 22:08:57 pid 2763: FREEZER / FREEZER BINDER ASYNC FULL -- Android ended it in the background (it was frozen and its message buffer filled up); not a crash" ] || bad "the exit-record reader on a fault signal and the background kills: $E"
     # a phone that answers but has not authorized this PC is named as that, with what to tap (adb is a stub here: no phone)
     W=$(adb() { printf 'List of devices attached\n%s\tunauthorized\n' "$T"; }; echo "$(adb_state)|$(offline_why)")
     case "$W" in "unauthorized|"*"tap Allow"*) ;; *) bad "an unauthorized phone was not named: $W" ;; esac

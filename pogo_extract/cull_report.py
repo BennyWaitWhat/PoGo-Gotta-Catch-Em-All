@@ -1321,10 +1321,18 @@ def main():
                             'you do not hold yet' % len(_al)])
             elif _gaps:
                 out.extend(['', '**Shadow / purified stages you lack** -- no spare in the bag can become them yet'])
-                out.extend('- ' + l for l in _al)
-                if _gaps:
-                    out.append('- no spare yet for %d more: %s' % (len(_gaps), ', '.join(
-                        '%s %s' % ({1: 'shadow', 2: 'purified'}[a], stg(t)) for a, t in _gaps)))
+            # THE LINES THEMSELVES (2026-12-04, Benny: "Fix everything"). They sat under the elif, where _al is always
+            # empty, so every pass that HAD spares printed the heading and nothing below it ("to fill (28)" over an
+            # empty section, 12-02 .. 12-04). A spare the last report already named goes into one standing line, like
+            # the which-way lines.
+            _prev_al = set(state.get('align_fill') or [])
+            out.extend('- ' + l for l in _al if l not in _prev_al)
+            _st_al = [l for l in _al if l in _prev_al]
+            if _st_al:
+                out.append('- standing, unchanged (%d): %s' % (len(_st_al), '; '.join(_st_al)))
+            if _gaps:
+                out.append('- no spare yet for %d more: %s' % (len(_gaps), ', '.join(
+                    '%s %s' % ({1: 'shadow', 2: 'purified'}[a], stg(t)) for a, t in _gaps)))
     except Exception as e:
         out.append('(shadow / purified stages: not computed -- %s)' % e)
     # A STOP STAYS A STOP (2026-11-04 review of the 11-03 ask). REPORT ONLY: no tag, keep reason or pile decision reads it, and
@@ -1369,8 +1377,10 @@ def main():
         # compared against, and it said "standing, unchanged" from which_way (H05-9: the re-print re-announced them all)
         json.dump({'walk': cur_stamp, 'pile': pile, 'reasons': why, 'targets': {norm(u): v for u, v in targets.items()},
                    'which_way': (ww if 'ww' in dir() else []), 'onward': onward,
+                   'align_fill': (_al if '_al' in dir() else []),
                    'dex_hundos': sorted(_dexh_now) if _dexh_now is not None else None,
-                   'prev': {k: state.get(k) for k in ('walk', 'pile', 'reasons', 'targets', 'which_way', 'onward', 'dex_hundos')},
+                   'prev': {k: state.get(k) for k in ('walk', 'pile', 'reasons', 'targets', 'which_way', 'onward', 'dex_hundos',
+                                                            'align_fill')},
                    'jobs': _jobs_state if _jobs_state is not None else saved.get('jobs')},
                   open(STATE, 'w', encoding='utf-8'))
     return 0
@@ -1580,7 +1590,7 @@ JOB_NAME = {'battlers': 'Battlers', 'trophies': 'Trophies', 'pokedex': 'Pokedex'
 # built it, then the rule change (the same as replaying the old rules on the new bag)
 JOB_STEPS = (('reread', 're-read data'), ('power-up', 'your power-ups'), ('evolve', 'your evolutions'),
              ('standout', 'your standout catches'), ('catch', 'your catches'), ('build', 'your trades and new builds'),
-             ('release', 'your releases'), ('cull', "the cull's pile"), ('rule', 'the rule change'))
+             ('release', 'your releases'), ('cull', "the cull's pile"), ('rule', 'a rule or ranking change'))     # (2026-12-04) a pvpoke re-rank moves copies the same way
 JOB_YOURS, JOB_ROUTINE = ('power-up', 'evolve', 'build', 'release'), ('reread', 'catch', 'cull')
 # the routine chart's memory before an account has JOB_SERIES_MIN passes of its own: the backtest's 119 recorded passes with a
 # size, 10-29 -> 11-16 -- the copies that arrived or changed in them, each job's routine (gains, losses) summed over them, and
@@ -2068,7 +2078,7 @@ def job_lines(res, chart, name, walks, show=3):
         lg, ll = job_ucl(ug, sg, n), job_ucl(ul, sl, n)
         moved = {st for (_s0, a), (st, b) in steps if a[j] is not b[j] and a[j] != b[j]}
         why = ((['your doing'] if moved.intersection(JOB_YOURS) else []) + (['a standout catch'] if 'standout' in moved else [])
-               + (['a rule change'] if 'rule' in moved else []))
+               + (['a rule or ranking change'] if 'rule' in moved else []))
         if v['rg'] > lg:
             why.append('unusual: %d gained, %s' % (v['rg'], usual(lg)))
         if v['rl'] > ll:
@@ -2392,7 +2402,7 @@ def _job_selftest():
     assert ln[4] == '- Routine, inside its normal range: Battlers +0, Trophies +0.', ln[4]
     assert '(your doing; unusual: 1 lost, normal is none for 2 new or changed Pokemon)' in job_lines(r2, tight, name, '10:00 -> 10:05')[3]
     l3 = job_lines(r3, wide, name, '10:00 -> 10:05')
-    assert l3[0] == head + 'No: Pokedex -3 (walk 10:00 -> 10:05).' and l3[1].startswith('- **Pokedex -3: real** (a rule change): the rule change -3 -- lost '), l3
+    assert l3[0] == head + 'No: Pokedex -3 (walk 10:00 -> 10:05).' and l3[1].startswith('- **Pokedex -3: real** (a rule or ranking change): a rule or ranking change -3 -- lost '), l3
     r5 = run(bag(a1), bag(a1, b2))                       # a catch the cull keeps: routine, unless the chart says it never happens
     assert job_lines(r5, wide, name, '10:00 -> 10:05')[0].startswith(head + 'Nothing real changed') and r5['jobs']['pokedex']['rg'] == 3
     l5 = job_lines(r5, tight, name, '10:00 -> 10:05')

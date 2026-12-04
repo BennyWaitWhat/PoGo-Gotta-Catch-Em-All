@@ -182,7 +182,13 @@ _JOB_WARN = _re.compile(
     r'NOT confirmed|\bnot verified\b|NOT rewritten|partial apply|\[GUARD\]')
 _JOB_WARN_ROUTINE = _re.compile(r'\bskipped \d+ (?:pid0|eggs)\b'      # every walk skips the egg / pid0 entries by design
                                 r'|\(warm-up threw, ignored'           # the sacrificial first call of a fresh session
-                                r'|^Remote Trade: same \d+ offers')    # the re-verify skip, already in the summary line
+                                r'|^Remote Trade: same \d+ offers'     # the re-verify skip, already in the summary line
+                                # (2026-12-04) the game rebuilt its service graphs and live_graph READ THE LIVE ONE: by
+                                # design, not a step that kept going past a failure. It printed once per attach (4 `!`
+                                # lines in the 12-02 22:48 cull); 'walk freshness' says it once per pass, and a graph
+                                # it can NOT tell apart still raises GraphRefusal and stops the pass.
+                                r'|\[live_graph\] the game holds \d+ service graphs \(it rebuilt them without a restart\): '
+                                r'reading the live one')
 _JOB_TICK = _re.compile(r'^\[t\+\s*[\d.]+s\]\s*')                     # pogo_pipeline's timer prefix
 
 
@@ -907,6 +913,72 @@ def pile_on_phone_set(on, sync_log=''):
             % ('written' if on else 'cleared', type(e).__name__, e))
 
 
+def hand_kept_moves(d, db='pokemon.db'):
+    """{old uid: (new uid, 'NN% Species')} for each hand-kept entry whose Pokemon EVOLVED since the last walk. The game
+    gives an evolved Pokemon a new uid and keeps its IVs and creation time (cull_report.sig); pokemon.db keeps a uid that
+    left the bag for exactly one walk (in_bag=0), so this runs every pass. A move needs the old row, a creation time, and
+    exactly ONE copy in the bag with the same IVs + creationTimeMs that is not hand-kept already. Unknown = no move."""
+    import sqlite3
+    if not d:
+        return {}
+    c = sqlite3.connect('file:%s?mode=ro' % db, uri=True)
+    try:
+        keys, gone, out = sorted(d), [], {}
+        for i in range(0, len(keys), 400):
+            part = keys[i:i + 400]
+            gone += c.execute('SELECT uid_hex, iv_atk, iv_def, iv_sta, creation_time_ms FROM pokemon WHERE in_bag=0 AND '
+                              'uid_hex IN (%s)' % ','.join('?' * len(part)), part).fetchall()
+        for u, a, df, s, t in gone:
+            if not t or a is None or df is None or s is None:
+                continue
+            hit = c.execute('SELECT uid_hex, species_name, iv_total FROM pokemon WHERE in_bag=1 AND iv_atk=? AND iv_def=? '
+                            'AND iv_sta=? AND creation_time_ms=?', (a, df, s, t)).fetchall()
+            if len(hit) == 1 and hit[0][0] not in d and hit[0][0] not in {n for n, _w in out.values()}:
+                out[u] = (hit[0][0], '%d%% %s' % (round((hit[0][2] or 0) * 100 / 45), hit[0][1]))
+        return out
+    finally:
+        c.close()
+
+
+def hand_kept_carry():
+    """KEPT BY HAND STAYS KEPT THROUGH AN EVOLUTION (2026-12-04, Benny: "Fix everything"; open since 11-18, when the 64%
+    Eevee he had taken out of the pile evolved into a Leafeon with a NEW uid, went back into the pile and was released
+    with it). The entry of each such copy moves to the evolved copy (hand_kept_moves), the engine runs again, and the pass
+    says so. It only ever KEEPS a copy; nothing reaches the pile through this. Returns (rc, [new uids]): rc 0 = carry on,
+    2 = the engine did not run on the moved list (the pass stops before the audits and the sync). A list that cannot be
+    read is left to hand_kept_step, which stops the pass for it."""
+    try:
+        with open(HAND_KEPT, encoding='utf-8') as f:
+            d = json.load(f)
+        if not isinstance(d, dict):
+            return 0, []
+        moved = hand_kept_moves(d)
+    except FileNotFoundError:
+        return 0, []
+    except Exception as e:
+        say('hand kept: evolved copies not checked (%s: %s)' % (type(e).__name__, e))
+        return 0, []
+    if not moved:
+        return 0, []
+    for old, (nu, now) in moved.items():
+        ent = d.pop(old)
+        d[nu] = dict(ent if isinstance(ent, dict) else {}, evolved_from=old, now=now)
+    with open(HAND_KEPT + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(d, f, indent=0)
+    os.replace(HAND_KEPT + '.tmp', HAND_KEPT)
+    for scr in ('keep_policy.py', 'build_tagsets.py'):
+        p = subprocess.run([PY, os.path.join('system', 'scripts', scr)], capture_output=True, text=True,
+                           encoding='utf-8', errors='replace', timeout=900)
+        if p.returncode:
+            say('HAND KEPT: %s rc=%d -- %s. STOPPED before the audits and the sync' % (scr, p.returncode, ' | '.join(
+                ((p.stdout or '') + (p.stderr or '')).strip().splitlines()[-2:])[:300]))
+            return 2, []
+    say('hand kept: %d cop%s you kept by hand evolved and stay%s kept -- %s'
+        % (len(moved), 'y' if len(moved) == 1 else 'ies', 's' if len(moved) == 1 else '',
+           ', '.join('%s -> %s' % (d[nu].get('was') or '?', now) for nu, now in moved.values())[:400]))
+    return 0, sorted(nu for nu, _now in moved.values())
+
+
 def hand_kept_step():
     """WHAT HE UNTAGS STAYS (user 2026-11-12, after taking the same copies out of the Transfer tag twice in one night: "im
     just unclear on why youre removing unown", "i like my mr rime, those are hard to get"). A copy the last clean sync left
@@ -924,6 +996,10 @@ def hand_kept_step():
         pass
     if not keep_config.rule_enabled('hand_kept'):
         return 0
+    # first, and before every early return below: pokemon.db keeps a uid that left the bag for ONE walk only
+    _crc, _evolved = hand_kept_carry()
+    if _crc:
+        return _crc
     try:
         with open(PILE_ON_PHONE, encoding='utf-8') as f:
             last = [u for u in json.load(f)['uids'] if isinstance(u, str)]
@@ -983,7 +1059,8 @@ def hand_kept_step():
     except Exception:
         _ts = None
     with open(HAND_STATE, 'w', encoding='utf-8') as f:
-        json.dump({'bag_ts': _ts, 'new': [u for u, _n, _iv in new], 'still_tagged': len(here) - len(out), 'total': len(d)}, f)
+        json.dump({'bag_ts': _ts, 'new': [u for u, _n, _iv in new], 'still_tagged': len(here) - len(out), 'total': len(d),
+                   'evolved': _evolved}, f)
     return 0
 
 

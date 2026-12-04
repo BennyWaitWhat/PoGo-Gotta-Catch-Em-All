@@ -576,4 +576,107 @@ try:
     assert p.returncode == 0 and 'delete script OK' in p.stdout, p.stdout + p.stderr
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
+# ====================================================================== 2026-12-04, Benny: "Fix everything" (the warning
+# lines the 11-23 .. 12-03 culls kept relaying). No phone, no data, like everything above.
+# ---------------------------------------------------- 6. a try that a later try made good is INFO; a batch has five tries
+line = tag_ops._landed_line(1, 1, 1, NRE, 88)
+assert line == ('tag write batch 1/1: try 2 of 5 did not go through (System.NullReferenceException -- no message thrown in '
+                '?.? +0x4d96de4); a later try did'), line
+assert WRITER not in line and warned('22:49:23 INFO ' + line) == [], line
+assert tag_ops._landed_line(2, 3, 0, {'ok': True, 'built': 2}, 3) == \
+    'tag write batch 2/3: try 1 of 5 did not go through (built 2 of 3); a later try did'
+assert tag_ops.TRIES == 5 and len(tag_ops._TRY_WAIT) == tag_ops.TRIES - 1
+assert tag_ops._try_line(WRITER, 1, 1, 4, R, 23, tag_ops.TRIES)[1].startswith('first-call hiccup: tag write batch 1/1, try 5 of 5 (')
+assert warned('22:49:23 WARNING ' + tag_ops._try_line(WRITER, 1, 1, 4, NRE, 88, tag_ops.TRIES)[1]), 'a batch that never lands still warns'
+
+# ---------------------------------------- 7. the service-graph notice: live_graph READ THE LIVE ONE -> routine; nothing else
+LG = ('[live_graph] the game holds 2 service graphs (it rebuilt them without a restart): reading the live one, '
+      'inventory updated 1796269709590 ms, not the stale one at 1796268904702 ms')
+assert warned(LG) == [] and warned('[t+ 12.3s] ' + LG) == [], warned(LG)
+assert warned('[live_graph] 2 PokemonBagImpl graphs and no newer inventory timestamp'), 'any other live_graph line still shows'
+assert LG.split(':')[0].replace(' 2 ', ' %d ') + ': reading the live one' in open(
+    os.path.join(HERE, 'pogo_il2cpp.py'), encoding='utf-8').read(), \
+    "pogo_il2cpp's notice changed: update LG here and full_audit._JOB_WARN_ROUTINE with it"
+
+# -------------------------- 8. Remote Trade: a member no walk pointer matches is named by the id its own proto carries
+import sync_remote_trade as srt
+P2H, BAGU = {'0xa': 'a1', '0xb': 'b2'}, {'a1', 'b2', 'c3'}
+assert srt.named_members(['0xa', '0xb'], [None, None], P2H, BAGU) == ({'a1', 'b2'}, 0, 0)
+# 195 = 0xc3: an older proto object of a Pokemon that IS in the bag; 0x999 is an id no walk row carries; one is unreadable
+assert srt.named_members(['0xa', '0x1', '0x2', '0x3'], ['161', '195', str(0x999), None], P2H, BAGU) == ({'a1', 'c3'}, 1, 2)
+assert srt.named_members(['0x1'], None, P2H, BAGU) == (set(), 0, 1) and srt.named_members(None, None, P2H, BAGU) == (set(), 0, 0)
+assert srt.named_members(['0x1', '0x2'], ['195'], P2H, BAGU) == ({'c3'}, 1, 1), 'a short id list never raises'
+assert 'uids: []' in srt.BINDING_JS and '_pdxOff(el, /^id$/)' in srt.BINDING_JS and 'function _pdxOff(' in pg.JS_PREAMBLE
+
+# ------------------- 9. the tag order: the known hiccup on an edit gets up to three more tries, each after a longer wait
+import order_tags as ot
+
+
+class Sorter:
+    def __init__(self, plan):
+        self.plan, self.exports_sync, self.calls = list(plan), self, 0
+
+    def set_sort(self, svc, tid, idx, notify):
+        self.calls += 1
+        step = self.plan.pop(0)
+        if step != 'ok':
+            return {'ok': False, 'err': 'EditTag threw Exception ' + step, 'was': 11}
+        return {'ok': True, 'was': 11, 'before': {'name': 'GL #1', 'id': '7'}, 'after': {'name': 'GL #1', 'id': '7', 'sort': idx},
+                'promise': 'h1'}
+
+    def promise(self, h):
+        return {'f': {'r': {'cls': 'EditPokemonTagOutProto', 'EditResult': [1]}}}
+
+    def release(self, h):
+        return True
+
+    def restore(self, svc, tid, idx):
+        return True
+
+
+def run_edit(plan):
+    s, waits, out, keep = Sorter(plan), [], io.StringIO(), time.sleep
+    time.sleep = waits.append
+    try:
+        with contextlib.redirect_stdout(out):
+            good = ot.edit(s, 'svc', {'id': '7', 'name': 'GL #1'}, 10)
+    finally:
+        time.sleep = keep
+    return good, s.calls, waits, out.getvalue()
+
+
+HIC = '{"_message":"Field currentActivity or type signature  not found"}'
+good, calls, waits, out = run_edit([HIC, HIC, 'ok'])                       # 12-02 03:59: it threw twice, 2 s apart
+assert good and calls == 3 and waits == [2, 3] and warned(out) == [] and "server: ['Success']" in out, (good, calls, waits, out)
+good, calls, waits, out = run_edit([HIC] * 4)
+assert not good and calls == 4 and waits == [2, 3, 5] and warned(out) and '! GL #1' in out, (calls, waits, out)
+good, calls, waits, out = run_edit(['{"_message":"something else"}', 'ok'])
+assert good and calls == 2 and waits == [2], 'any other throw keeps its one retry'
+good, calls, waits, out = run_edit(['{"_message":"something else"}'] * 2)
+assert not good and calls == 2 and waits == [2] and warned(out), (calls, waits, out)
+
+# ------------------------------------------------------------- 10. kept by hand stays kept through an evolution
+import sqlite3
+tmpd, cwd0 = tempfile.mkdtemp(), os.getcwd()
+try:
+    os.chdir(tmpd)
+    c = sqlite3.connect('p.db')
+    c.execute('CREATE TABLE pokemon (uid_hex TEXT, species_name TEXT, in_bag INT, iv_atk INT, iv_def INT, iv_sta INT, '
+              'iv_total INT, creation_time_ms INT)')
+    c.executemany('INSERT INTO pokemon VALUES (?,?,?,?,?,?,?,?)', [
+        ('e9', 'Eevee', 0, 2, 12, 15, 29, 1000),        # 11-18: he untagged it, then evolved it -- the uid left the bag
+        ('4c', 'Leafeon', 1, 2, 12, 15, 29, 1000),      # the same Pokemon under its new uid
+        ('aa', 'Unown', 1, 5, 5, 5, 15, 2000),          # hand-kept and still here: nothing to do
+        ('bb', 'Ditto', 0, 1, 1, 1, 3, 3000),           # hand-kept and released: no copy carries its signature
+        ('cc', 'Pidgey', 0, 7, 7, 7, 21, 4000), ('c1', 'Pidgeotto', 1, 7, 7, 7, 21, 4000), ('c2', 'Pidgeotto', 1, 7, 7, 7, 21, 4000),
+        ('dd', 'Rattata', 0, 9, 9, 9, 27, 0), ('d1', 'Raticate', 1, 9, 9, 9, 27, 0)])
+    c.commit()
+    c.close()
+    HK = {'e9': {'since': '2026-11-18 05:10', 'was': '64% Eevee'}, 'aa': {}, 'bb': {}, 'cc': {}, 'dd': {}}
+    assert fa.hand_kept_moves(HK, 'p.db') == {'e9': ('4c', '64% Leafeon')}, fa.hand_kept_moves(HK, 'p.db')
+    assert fa.hand_kept_moves(dict(HK, **{'4c': {}}), 'p.db') == {}, 'the evolved copy is hand-kept already'
+    assert fa.hand_kept_moves({}, 'p.db') == {}, 'two candidates (cc) or no creation time (dd) never move'
+finally:
+    os.chdir(cwd0)
+    shutil.rmtree(tmpd, ignore_errors=True)
 print('test_quiet_warnings OK')
