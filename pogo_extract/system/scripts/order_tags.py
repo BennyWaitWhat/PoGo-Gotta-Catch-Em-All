@@ -232,8 +232,14 @@ def edit(sc, svc, tag, idx, notify=True, verbose=False):
     back and False is returned (the caller stops)."""
     import tag_ops
     res = sc.exports_sync.set_sort(svc, tag['id'], idx, notify)
-    if not res.get('ok') and 'threw' in (res.get('err') or ''):     # seen once, right after an aborted run: retry once
-        time.sleep(2)
+    # A THROWN EDIT IS TRIED AGAIN: once for any throw (seen right after an aborted run), and up to three times, each
+    # after a longer wait, for the game's known hiccup (tag_ops.first_call_hiccup). 2026-12-02 03:59: 'GL #1' threw that
+    # text twice, 2 s apart, was printed as REFUSED and sat one place off until the next cull; on the tag writes the same
+    # text passes on a later try. set_sort puts the local SortIndex back when the call throws, so each try starts clean.
+    for wait in ((2, 3, 5) if tag_ops.first_call_hiccup(res.get('err')) else (2,)):
+        if res.get('ok') or 'threw' not in (res.get('err') or ''):
+            break
+        time.sleep(wait)
         res = sc.exports_sync.set_sort(svc, tag['id'], idx, notify)
     if not res.get('ok'):
         print('  ! %-20s EditTag failed: %s' % (tag['name'], res.get('err')))

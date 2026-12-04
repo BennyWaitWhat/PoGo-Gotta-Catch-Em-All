@@ -40,7 +40,8 @@ rpc.exports.remoteTradeBinding = function(svcAddrStr) {
     if (!g) return {err: 'no get_RemoteTradeTagBinding'};
     var bp = rI(g, ptr(svcAddrStr), ptr(0), null);
     if (bp.isNull()) return {err: 'binding is null (feature locked?)'};
-    var out = {tagProto: bp.add(0x10).readPointer().toString(), members: []};
+    var out = {tagProto: bp.add(0x10).readPointer().toString(), members: [], uids: []};
+    var idOff = -2, k0 = null;
     try {
         var lst = bp.add(0x18).readPointer();
         if (!lst.isNull()) {
@@ -48,7 +49,19 @@ rpc.exports.remoteTradeBinding = function(svcAddrStr) {
             var items = lst.add(0x10).readPointer();
             for (var j = 0; j < cnt; j++) {
                 var el = items.add(0x20 + j * 8).readPointer();
-                if (!el.isNull()) out.members.push(el.toString());
+                if (el.isNull()) continue;
+                out.members.push(el.toString());
+                // THE ID THE MEMBER'S OWN PROTO CARRIES (2026-12-04). The binding can hold OLDER PokemonProto objects
+                // than the bag (11-23 and 11-30, each the first cull of a game process: 0 of 279 / 0 of 246 members
+                // matched a walk pointer), and a member that matches no pointer could not be named. Its id_ can: the
+                // offset comes from the class's own field table by NAME (0x20 today), and it is a pure read.
+                // null = not readable; Python then counts that member as unnamed, as before.
+                var u = null;
+                try {
+                    if (idOff === -2) { k0 = el.readPointer(); idOff = _pdxOff(el, /^id$/); }
+                    if (idOff > 0 && el.readPointer().equals(k0)) u = el.add(idOff).readU64().toString();
+                } catch (e2) {}
+                out.uids.push(u);
             }
         }
     } catch (e) { out.err = e.toString(); }
@@ -151,6 +164,32 @@ rpc.exports.read = function (svcAddr) {
 """
 
 
+def named_members(members, uids, p2h, in_bag):
+    """(the uids on the tag, how many of them were named by id, how many members stay unnamed) for the binding's
+    member list. A member is named by its proto POINTER when this bag walk holds that pointer (p2h); else by the id its
+    own proto carries (uids, parallel to members; decimal text or None), when that id is a Pokemon of this walk (in_bag).
+    Why (2026-12-04, Benny: "Fix everything"): the first cull of a game process sometimes reads a binding whose members
+    are older proto objects than the bag's. Then no pointer matched, no removal could be computed, every offer was sent
+    again, the verify found the 1-2 members that should have left, and a second write swept them: ~40 s and two
+    warning lines (11-23, 11-30). An id no walk row carries is never trusted: that member stays unnamed."""
+    cur, by_id, blind = set(), 0, 0
+    uids = uids or []
+    for i, p in enumerate(members or []):
+        if p in p2h:
+            cur.add(p2h[p])
+            continue
+        try:
+            u = format(int(uids[i]), 'x')
+        except (IndexError, TypeError, ValueError):
+            u = None
+        if u is not None and u in in_bag:
+            cur.add(u)
+            by_id += 1
+        else:
+            blind += 1
+    return cur, by_id, blind
+
+
 def game_refusals(sess, pg):
     """{normalised uid: the game's reason} for every mon the game will NOT put on Remote Trade; {} if unreadable
     (then the push goes out unfiltered and a refusal shows up as 'NOT confirmed')."""
@@ -222,11 +261,11 @@ def sync(sess, bag, svc, want_all):
     # 7 bumped into the Transfer pile, a Goldeen now one of its variant's best 2, a shiny Rapidash past the species
     # cap) stayed visible to Forever Friends while the verify said "9 extra". Re-walk and re-read first ...
     for _try in range(2):
-        unres = [p for p in (b.get('members') or []) if p not in p2h]
+        unres = named_members(b.get('members'), b.get('uids'), p2h, h2p)[2]
         if not unres:
             break
         print('  binding lists %d member(s), %d do not resolve against the bag walk -- re-walking (%d/2)'
-              % (len(b['members']), len(unres), _try + 1))
+              % (len(b['members']), unres, _try + 1))
         time.sleep(4)
         h2p = {format(int(d), 'x'): pp for d, pp in pg.walk_bag_protos(sess, bag).items()}
         p2h = {pp: uh for uh, pp in h2p.items()}
@@ -240,8 +279,10 @@ def sync(sess, bag, svc, want_all):
             print('Remote Trade binding unavailable on re-read (%s) -- skipped, nothing written.' % b.get('err')); return 0
         proto = b['tagProto']
     listed = len(b.get('members') or [])
-    cur = {p2h[p] for p in (b.get('members') or []) if p in p2h}
-    blind = listed - len(cur)
+    cur, _by_id, blind = named_members(b.get('members'), b.get('uids'), p2h, h2p)
+    if _by_id:
+        print('  %d of the %d listed member(s) named by the id their own proto carries (the binding holds older '
+              'proto objects than the bag walk)' % (_by_id, listed))
     # A REFUSED MON ALREADY ON THE TAG IS FROZEN (2026-09-26): the game refuses ANY Remote Trade write on it -- a REMOVAL
     # too -- and one refused mon sinks the whole SetPokemonTags request, adds included. A gym-deployed Gyarados kept a
     # Tauros and a Swampert off the tag for two culls while every verify said "2 missing, 2 extra". Leave it where it is
@@ -280,9 +321,10 @@ def sync(sess, bag, svc, want_all):
             # RE-WALK: tagging reallocates the PokemonProto pointers, so the map from the first walk no longer
             # resolves the members and the tag reads unchanged (2026-09-19).
             _q2h = {pp: format(int(d), 'x') for d, pp in pg.walk_bag_protos(sess, bag).items()}
-            lst = binding().get('members') or []
-            got = ({_q2h.get(p) for p in lst} - {None}) - frozen     # frozen members stay on the tag by design
-            k = sum(1 for p in lst if p not in _q2h)       # the same silent drop, made visible in the log
+            _b = binding()
+            lst = _b.get('members') or []
+            _got, _n, k = named_members(lst, _b.get('uids'), _q2h, set(_q2h.values()))   # k: the silent drop, made visible
+            got = _got - frozen                              # frozen members stay on the tag by design
             LAST['unresolved'] = k                          # R-B review: members the read-back could not name prove nothing
             print('  verify%s %d: %d member(s) (want %d)%s' % (label, attempt + 1, len(got), len(want),
                   (' -- %d listed did not resolve' % k) if k else ''))

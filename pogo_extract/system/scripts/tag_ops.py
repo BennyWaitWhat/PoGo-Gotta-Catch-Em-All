@@ -483,19 +483,37 @@ def first_call_hiccup(text):
     return bool(_FIRST_CALL_HICCUP.search(text or ''))
 
 
-def _try_line(fn, bn, nb, retry, r, n):
+# A BATCH GETS FIVE TRIES (2026-12-04, was 3): on 12-02 22:49 tries 1 and 2 of the pile's write both threw (the hiccup,
+# then a NullReferenceException) and only the third landed -- one more throw and the sync would have failed. The waits
+# grow, because what makes a try pass is not known and 0.6 s twice was nearly not enough.
+TRIES = 5
+_TRY_WAIT = (0.6, 0.6, 1.5, 3.0)             # seconds before tries 2, 3, 4, 5
+
+
+def _landed_line(bn, nb, retry, r, n):
+    """One try the game did not take, said AFTER its batch landed on a later try (Benny 2026-12-04: "Fix everything",
+    after the 12-02 22:49 cull relayed a NullReferenceException whose next try went through; 11-18: "DUDE, whats with
+    these warnings?!?!?! fix them"). The write is proven by the server's answer and by prune's read-back, not by this
+    line, so it is INFO, in words neither of the cull's scans flags and without the writer's name (see
+    _FIRST_CALL_HICCUP). A batch that never lands keeps one WARNING per try and its ERROR, whatever it threw."""
+    exc = '%s%s' % (r.get("excClass") or '', (' -- ' + r["excText"]) if r.get("excText") else '')
+    return "tag write batch %d/%d: try %d of %d did not go through (%s); a later try did" % (
+        bn, nb, retry + 1, TRIES, exc or 'built %s of %d' % (r.get("built"), n))
+
+
+def _try_line(fn, bn, nb, retry, r, n, tries=3):
     """(routine, line) for one try of a batch the game did not take. routine = the known first-call hiccup."""
     exc = '%s%s' % (r.get("excClass") or '', (' -- ' + r["excText"]) if r.get("excText") else '')
     if first_call_hiccup(r.get("excText")):
         if r.get('thread') != 'main':
-            return True, "first-call hiccup: tag write batch %d/%d, try %d of 3 (%s)" % (bn, nb, retry + 1, exc)
+            return True, "first-call hiccup: tag write batch %d/%d, try %d of %d (%s)" % (bn, nb, retry + 1, tries, exc)
         exc += ' [ON THE MAIN THREAD: the thread is not what causes this]'
     return False, "%s: batch %d/%d retry %d: built=%s requested=%d err=%s %s" % (
         fn, bn, nb, retry, r.get("built"), n, r.get("err"), exc)
 
 
-def _try_log(fn, bn, nb, retry, r, n):
-    routine, line = _try_line(fn, bn, nb, retry, r, n)
+def _try_log(fn, bn, nb, retry, r, n, tries=3):
+    routine, line = _try_line(fn, bn, nb, retry, r, n, tries)
     (log.info if routine else log.warning)(line)
 
 
@@ -681,7 +699,7 @@ def apply_changes(bt, svc, changes, batch=150):
     ONE bulk_apply_changes -> ONE List<PokemonTagChanges> -> ONE SetPokemonTags,
     so a whole multi-tag sync (all adds AND all removals across all tags) costs a
     handful of RPCs instead of one-per-removal + one-per-100-add. Per-batch retry
-    (3x); success requires built == len(batch). Returns total mons applied.
+    (TRIES); success requires built == len(batch). Returns total mons applied.
 
     Uses the SAME field configs as the proven single-purpose drivers (see the
     bulk_apply_changes JS doc): populated-add+null-remove == bulkTagMany,
@@ -706,7 +724,8 @@ def apply_changes(bt, svc, changes, batch=150):
         bn = bi // batch + 1
         ok = False
         last = None
-        for retry in range(3):
+        missed = []                               # (try, the game's answer) for each try this batch did not land on
+        for retry in range(TRIES):
             try:
                 r = bt.exports_sync.bulk_apply_changes(svc, chunk)
                 last = r
@@ -746,14 +765,22 @@ def apply_changes(bt, svc, changes, batch=150):
                     break
                 if _mm:
                     break
-                _try_log("apply_changes", bn, nb, retry, r, len(chunk))
+                missed.append((retry, r))
             except Exception as exc:
                 last = str(exc)
                 log.warning("apply_changes: batch %d/%d retry %d threw: %s", bn, nb, retry, exc)
-            time.sleep(0.6)
+            if retry < TRIES - 1:
+                time.sleep(_TRY_WAIT[retry])
+        # said once the batch's outcome is known: a try that a later try made good is INFO (_landed_line); every try of
+        # a batch that never landed, and the hiccup on the game's main thread, keep the line and level they always had
+        for _retry, _r in missed:
+            if ok and not (_r.get('thread') == 'main' and first_call_hiccup(_r.get("excText"))):
+                log.info(_landed_line(bn, nb, _retry, _r, len(chunk)))
+            else:
+                _try_log("apply_changes", bn, nb, _retry, _r, len(chunk), TRIES)
         if not ok:
             failed.append((bn, last))
-            log.error("apply_changes: batch %d/%d FAILED after 3 retries: %s", bn, nb, last)
+            log.error("apply_changes: batch %d/%d FAILED after %d tries: %s", bn, nb, TRIES, last)
         elif bi + batch < len(changes):
             time.sleep(0.4)
     if failed:
