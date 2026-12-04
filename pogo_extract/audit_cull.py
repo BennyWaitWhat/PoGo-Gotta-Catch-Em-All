@@ -989,6 +989,36 @@ print('  %-18s %-5d %s   (every shadow / purified stage held, and a spare for ea
       % ('shadow/purif short', _al_lost, chk('shadow / purified line short', _al_lost)))
 for _n in _al_named[:8]:
     print('     ! %s' % _n)
+# PURIFY FIRST (user 2026-12-04: "please remember to make the most of the ones i catch ... i also have a purified dex to complete
+# ... some can be purifield to be advantagoues IVs like PVP or hundos"): no shadow leaves through the pile while purifying it would
+# give a 15/15/15 or a purified Pokedex entry he lacks. Counted this file's own way -- the lifetime Pokedex read here, the IVs off
+# the row. A species is served when a copy of it OUTSIDE the pile is held to purify (reason 'purify'), whichever copy the engine
+# chose. The PvP case and the evolve-on case stay the engine's (keep_policy.purify_picks: the rank tables and the graph).
+def _pf_short():
+    if not keep_config.rule_enabled('purify_first'):
+        return 0, []
+    try:
+        _reg = {e['pid'] for e in json.load(open('pokedex_hundos_live.json', encoding='utf-8'))['entries'] if e.get('purified')}
+    except Exception as e:
+        return 1, ['the purified Pokedex could not be read (%s) -- purify first was not checked' % e]
+    _pile = set(_ps_v)
+    _held = {rows[u]['pokemon_id'] for u, w in pol.items() if 'purify' in (w or ()) and u in rows and u not in _pile}
+    named = []
+    for u in sorted(_pile):
+        r = rows[u]
+        if r.get('fresh_alignment') != 1:
+            continue
+        iv = (r['iv_atk'] or 0, r['iv_def'] or 0, r['iv_sta'] or 0)
+        if min(iv) >= 13:
+            named.append('shadow %s %d/%d/%d would purify into a 15/15/15' % ((r['species_name'],) + iv))
+        elif r['pokemon_id'] not in _reg and r['pokemon_id'] not in _held:
+            named.append('shadow %s %d/%d/%d: no purified Pokedex entry yet, and no copy of it is held to purify' % ((r['species_name'],) + iv))
+    return len(named), named
+_pf_lost, _pf_named = _pf_short()
+print('  %-18s %-5d %s   (no spare shadow leaves while purifying it gives a hundo or a purified Pokedex entry you lack)'
+      % ('purify first', _pf_lost, chk('purify first: a shadow worth purifying is in the pile', _pf_lost)))
+for _n in _pf_named[:8]:
+    print('     ! %s' % _n)
 fc = collections.Counter((r['pokemon_id'], cf(r)) for r in _crows)
 fp2 = collections.Counter((rows[u]['pokemon_id'], cf(rows[u])) for u in _ps_v)
 fw = [k for k, n in fp2.items() if fc[k] == n]

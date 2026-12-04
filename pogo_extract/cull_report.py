@@ -69,7 +69,36 @@ NO_LONGER = {'favorite': 'a favorite (starred)', 'protected': 'on the keep-every
              'species_min': 'kept as one of your last copies of its species and form',
              'pattern_min': 'kept as one of your last copies of its pattern, color, season or letter',
              'regular_min': 'kept as one of your last regular copies of its species and form',
-             'align_line': 'kept to evolve into a shadow / purified stage you lack, or as your only copy of one'}
+             'align_line': 'kept to evolve into a shadow / purified stage you lack, or as your only copy of one',
+             'purify': 'held to be purified'}
+
+def purify_lines(picks, C, desc, stg, price, gate):
+    """One line per shadow the engine holds to purify (keep_policy.purify_picks: {uid: [(kind, detail)]}): what it is, what
+    purifying costs (price(dex number) -> (stardust, candy), from the game master) and everything it gives. Sorted by name."""
+    LG = {'gl': 'Great', 'ul': 'Ultra'}
+    out = []
+    for u, v in picks.items():
+        r = C[u]
+        d, c = price(r['pokemon_id'])
+        gives = []
+        for k, x in v:
+            if k == 'hundo':
+                gives.append('it becomes a hundo (15/15/15)')
+            elif k == 'pvp':
+                gives.append('it becomes ' + ' and '.join('%s League #%d as %s' % (LG.get(lg, lg), rk, stg(st)) for lg, st, rk in x))
+            elif k == 'dex':
+                gives.append('a new purified Pokédex entry')
+            elif k == 'evolve':
+                g = gate(x[0], u)
+                gives.append('then evolve it to %s%s for %s' % (
+                    stg(x[0]), ' (needs %s)' % g if g else '',
+                    '%d more new purified entries (%s)' % (len(x[1]) + 1, ', '.join(stg(s) for s in x[1] + [x[0]])) if x[1]
+                    else 'a new purified Pokédex entry' if len(v) == 1 else 'that entry too'))
+        out.append('%s %d/%d/%d -- purify (%s): %s' % (
+            desc(r, False), r['iv_atk'] or 0, r['iv_def'] or 0, r['iv_sta'] or 0,
+            '%s Stardust + %s Candy' % (format(d, ','), c) if d else 'price not in the game master', '; '.join(gives)))
+    return sorted(out)
+
 
 pct = lambda r: round((r['iv_total'] or 0) * 100 / 45)
 norm = lambda u: format(int(u, 16), 'x')
@@ -1151,6 +1180,7 @@ def main():
                 pattern_min='one of your last %d of its pattern, color, season or letter' % keep_config.cap('pattern_min'),
                 regular_min='one of your last %d regular copies of its species and form' % keep_config.cap('regular_min'),
                 align_line='kept for a shadow / purified stage you lack',
+                purify='a spare shadow worth purifying',
                 protected='keep-every-copy list', gl_iv='GL IV keeper', ul_iv='UL IV keeper',
                 # 'not read yet' was false: the ranks are computed and can stay missing for good (keep_policy 1467-1470)
                 rank_unknown='missing its PvP ranks', data_incomplete='held for incomplete data',
@@ -1335,6 +1365,27 @@ def main():
                     '%s %s' % ({1: 'shadow', 2: 'purified'}[a], stg(t)) for a, t in _gaps)))
     except Exception as e:
         out.append('(shadow / purified stages: not computed -- %s)' % e)
+    # PURIFY FIRST (user 2026-12-04: "please remember to make the most of the ones i catch ... i also have a purified dex to
+    # complete but we don't need to neccasily keep them. and also some can be purifield to be advantagoues IVs like PVP or hundos
+    # or etc."). REPORT ONLY: the hold is the engine's (rules.purify_first, reason 'purify', the Purify tag); this says, for every
+    # copy held, what purifying it gives and what it costs.
+    try:
+        if keep_config.rule_enabled('purify_first'):
+            import keep_policy as _kpp
+            import game_opportunities as _gop
+            _pg = _kpp.build_evo_graph(_gm, {e['pid'] for e in json.load(open(os.path.join(ROOT, 'pokedex_hundos_live.json')))['entries']},
+                                       with_all=True)
+            _pk = _kpp.purify_now(list(C.values()), lambda u: bool(set(why.get(u) or ()) - {'purify'}), _pg,
+                                  {p['speciesId']: p.get('baseStats', {}) for p in _gm['pokemon']})
+            _pl = purify_lines({u: v for u, v in _pk.items() if u not in pile_set}, C, desc, stg,
+                               lambda pid: _gop._prices().get(pid, {}).get('purify', (None, None)),
+                               lambda t, u: ef.gate_text(t, pvid(C[u]['species_name'], C[u]['form'] or 0)))
+            if _pl:
+                out.extend(['', '**Purify these first** (%d) -- each is a spare shadow in your Purify tag, worth more purified '
+                            'than released' % len(_pl)])
+                out.extend('- ' + l for l in _pl)
+    except Exception as e:
+        out.append('(purify first: not computed -- %s)' % e)
     # A STOP STAYS A STOP (2026-11-04 review of the 11-03 ask). REPORT ONLY: no tag, keep reason or pile decision reads it, and
     # it never fails the report. A copy that evolved INTO the stage the last report named for it and is now advised to evolve
     # AGAIN. ladder_history cannot see it (engine promises only; an evolution gives the copy a new uid). 10-23..11-04: 22 such

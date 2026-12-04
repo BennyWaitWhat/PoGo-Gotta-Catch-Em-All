@@ -209,6 +209,7 @@ check('Legacy Moves', 'still KNOWS the legacy move it is credited with', legacy_
 check('Legacy Moves', 'that move is NOT one its species rolls from a plain TM today (client game master)',
       lambda r: bool(legacy_now(r)))
 check('Ultra Beast', 'species is an Ultra Beast', lambda r: r['pokemon_id'] in UB)
+check('Purify', 'still a shadow: it can be purified (keep rule purify_first, 2026-12-04)', lambda r: r['fresh_alignment'] == 1)
 check('Traded by E+F', 'traded/lucky AND original owner is E or F',
       lambda r: bool(r['is_traded'] or r['is_traded_flag_v2'] or r['is_lucky'])
       and (r['original_owner_name'] or '').strip().lower() in EF)
