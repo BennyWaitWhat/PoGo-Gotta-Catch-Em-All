@@ -16,6 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, ROOT)
 import keep_config   # single source of truth for every tunable cap/roster (dashboard-editable)
 from pvp_iv_rule import plays, owned_as_stage, behind_owned
+from pvp_iv_rule import true_level, cp_at            # the copy after purifying (purified_copy, 2026-12-04)
 from pvp_iv_rule import competitive as pvp_competitive, meta_half as pvp_meta_half   # rules.pvp_top_half (2026-11-16)
 from pvp_iv_rule import meta_top as pvp_meta_top     # pvpoke's top-N of a league: the Best GL/UL meta gate (2026-11-11)
 from pvp_iv_rule import (qualifies as pvp_iv_qualifies, pvid, GL_CAP, UL_CAP, ML_CAP, maxcp as pvp_maxcp,
@@ -538,6 +539,171 @@ def _align_selftest():
     assert align_key('oinkologne_female', d) == 'oinkologne' and align_key('nidoran_female', d) == 'nidoran_female'
     assert align_key('x_female', d) == 'x_female' and align_key('poliwrath', d) == 'poliwrath'
     print('align_line_picks selftest OK')
+
+
+# ---- PURIFY FIRST (user 2026-12-04: "im in the middle of catching a lot of shadow pokemon again, please remember to make the most of
+# the ones i catch, for example, remember i also have a purified dex to complete but we don't need to neccasily keep them. and also
+# some can be purifield to be advantagoues IVs like PVP or hundos or etc.") ----
+# A shadow no rule keeps is on its way out. Before it goes it is asked what PURIFYING it would give him; a copy with an answer
+# leaves the pile (reason 'purify') and wears the Purify tag. keep_config rules.purify_first; audit_cull counts the Pokedex and
+# the hundo case its own way.
+PURIFY_IV, PURIFY_LEVEL = 2, 25.0   # +2 per IV, 15 at most; a purified copy stands at level 25 at least (2026-12-04: every one of
+#                                     the 32 purified copies in the bag at 25 or higher; shadows are caught at 8 / 13 / 20)
+
+
+def purified_copy(r, BS, later, rank):
+    """The copy as it would be right after purifying: its IVs raised, no longer a shadow, level 25 at least with the CP of that
+    level, and its Great / Ultra League ranks on the PLAIN tables for its own stage and every later stage it can become
+    (`later`; rank(stage, atk, def, sta, cap) -> the rank or None). The ranks ride in <league>_chain_ranks, the column
+    pvp_iv_rule.plays / behind_owned read, so the rules judge the what-if copy exactly as they judge a real one."""
+    w = dict(r)
+    for k in ('iv_atk', 'iv_def', 'iv_sta'):
+        w[k] = min(15, (w.get(k) or 0) + PURIFY_IV)
+    w['iv_total'] = w['iv_atk'] + w['iv_def'] + w['iv_sta']
+    own = pvid(w['species_name'], w.get('form') or 0)
+    lv = max(PURIFY_LEVEL, true_level(r, BS) or w.get('level') or PURIFY_LEVEL)
+    w.update(fresh_alignment=2, level=lv, cp_multiplier=None, additional_cpm=None,
+             cp=cp_at(own, w['iv_atk'], w['iv_def'], w['iv_sta'], lv, BS))
+    for lg, cap in (('gl', GL_CAP), ('ul', UL_CAP)):
+        ch = [(st, rank(st, w['iv_atk'], w['iv_def'], w['iv_sta'], cap)) for st in [own] + sorted(set(later) - {own})]
+        w[lg + '_chain_ranks'] = ';'.join('%s:%d' % (st, rk) for st, rk in ch if rk)
+        w[lg + '_rank'] = w[lg + '_stage'] = None
+    return w
+
+
+def purify_pvp(w, owned, BS):
+    """[(league, stage, rank)] the PvP rules would keep the purified copy `w` for: rule 15b's own test (plays: a top-READY_RANK
+    spread at a stage that reaches the league, inside the top half, and the copy fits under the cap there), minus rule 15f (top
+    only as a stage he already owns as good or better; `owned` = owned_as_stage of what stays, None = that rule is off)."""
+    p = [(lg, plays(w, lg, cap, BS)) for lg, cap in (('gl', GL_CAP), ('ul', UL_CAP))]
+    p = [(lg, x[0], x[1]) for lg, x in p if x]
+    return [] if not p or (owned is not None and behind_owned(w, owned, BS)) else p
+
+
+def purify_picks(free, graph, has_purified, hundo, pvp, way=frozenset()):
+    """PURIFY FIRST (user 2026-12-04). `free`: the shadows no rule keeps -- the ones the pile would take. One is held when
+    purifying it gives him something he does not have. Returns {uid: [(kind, detail)]}:
+      ('hundo', None)   hundo(r): purified, it is 15/15/15;
+      ('pvp', [...])    pvp(r): what the PvP rules would keep the purified copy for;
+      ('dex', number)   its species has no purified Pokedex entry (has_purified(dex number) false): ONE copy per species --
+                        one already held above, else the best by IV, CP, uid;
+      ('evolve', (stage, [stages on the way]))   a LATER stage has no purified entry, no free shadow of that species is there
+                        to purify directly, and no purified copy he keeps can become it (`way`: those dex numbers). ONE copy
+                        walks ONE path: purified, then evolved, it registers every stage it passes, so a branch (Poliwrath,
+                        Politoed) takes a second copy. Deepest stage first; a copy already held, then the one nearest the
+                        stage, then the best.
+    "we don't need to neccasily keep them": nothing here says the purified copy stays; the other rules judge it once it exists."""
+    out = defaultdict(list)
+    ivk = lambda r: (-(r['iv_total'] or 0), -(r['cp'] or 0), r['uid_hex'])
+    by_dex = defaultdict(list)
+    for r in free:
+        by_dex[r['pokemon_id']].append(r)
+        if hundo(r):
+            out[r['uid_hex']].append(('hundo', None))
+        p = pvp(r)
+        if p:
+            out[r['uid_hex']].append(('pvp', p))
+    for d in sorted(k for k in by_dex if k and not has_purified(k)):
+        out[min(by_dex[d], key=lambda r: (r['uid_hex'] not in out, ivk(r)))['uid_hex']].append(('dex', d))
+    dex_of, later_of = graph[3], graph[4] or {}
+    tg = {r['uid_hex']: align_targets(r, graph) for r in free}
+    lacks = lambda t: (dex_of.get(t) is not None and dex_of[t] not in by_dex and dex_of[t] not in way
+                       and not has_purified(dex_of[t]))
+    want = {t for v in tg.values() for t in v if lacks(t)}
+    above = {t: {x for x in want if x != t and t in {align_key(y, dex_of) for y in later_of.get(x, ())}} for t in want}
+    walked, done = set(), set()
+    for t in sorted(want, key=lambda t: (-len(above[t]), t)):       # deepest first: a path covers the stages above its end
+        c = [r for r in free if t in tg[r['uid_hex']] and r['uid_hex'] not in walked]
+        if dex_of[t] in done or not c:
+            continue
+        r = min(c, key=lambda r: (r['uid_hex'] not in out, len(tg[r['uid_hex']]), ivk(r)))
+        via = sorted(x for x in above[t] if x in tg[r['uid_hex']] and dex_of[x] not in done)
+        walked.add(r['uid_hex'])
+        done.update(dex_of[x] for x in via + [t])
+        out[r['uid_hex']].append(('evolve', (t, via)))
+    return dict(out)
+
+
+def purify_now(rows, kept, graph, BS):
+    """purify_picks on the live data. rows: the bag; kept(uid) -> another rule keeps it. The purified Pokedex is the lifetime
+    one the walk reads (pokedex_hundos_live.json, `purified` per species): an entry that is missing or unread counts as not
+    registered, so a read that failed holds a copy and never lets one go. Ranks come from the plain tables, built here for the
+    stages asked and nothing else (a private rank_cache table set: the whole pickle is 1.9 s to load, the hundred tables a
+    shadow-heavy pile needs are 0.2 s to build; never saved from here). {} when no shadow is free."""
+    free = [r for r in rows if r['fresh_alignment'] == 1 and not kept(r['uid_hex']) and not keep_config.is_fused_component(r)]
+    if not free:
+        return {}
+    with open(os.path.join(ROOT, 'pokedex_hundos_live.json'), encoding='utf-8') as f:
+        reg = {e['pid'] for e in json.load(f)['entries'] if e.get('purified')}
+    import rank_cache
+    with open(rank_cache._resolve('pvpoke_gamemaster.json'), 'rb') as f:
+        gmb = f.read()
+    cache = rank_cache.RankTableCache({p['speciesId']: p for p in json.loads(gmb)['pokemon']}, rank_cache._content_hash(gmb),
+                                      pkl_path=os.path.join(ROOT, 'no such folder', 'rank_tables.pkl'))   # starts empty
+
+    def rank(st, a, d, s, cap):
+        x = rank_cache.compute_rank_for_iv(cache, st, a, d, s, cap, False)
+        return x['rank'] if x else None
+    stays = [r for r in rows if kept(r['uid_hex']) and not keep_config.is_fused_component(r)]
+    owned = owned_as_stage(stays, BS) if keep_config.rule_enabled('pvp_later_stage_owned') else None
+    way = {graph[3].get(t) for r in stays if r['fresh_alignment'] == 2 for t in align_targets(r, graph)}
+    wi = {r['uid_hex']: purified_copy(r, BS, pvp_later_stages(r, graph), rank) for r in free}
+    return purify_picks(free, graph, reg.__contains__, lambda r: wi[r['uid_hex']]['iv_total'] == 45,
+                        lambda r: purify_pvp(wi[r['uid_hex']], owned, BS), way)
+
+
+def _purify_selftest():
+    """Offline proof of purify_picks and purified_copy (CI). No game data: the stages, the Pokedex and the verdicts are given."""
+    global align_targets
+    saved, T = align_targets, {}
+    try:
+        align_targets = lambda r, g: set(T.get(r['uid_hex'], ()))
+        dex = {'pancham': 674, 'pangoro': 675, 'poliwhirl': 61, 'poliwrath': 62, 'politoed': 186, 'bulbasaur': 1, 'ivysaur': 2,
+               'venusaur': 3}
+        G = (None, None, None, dex, {'pancham': {'pangoro'}, 'poliwhirl': {'poliwrath', 'politoed'},
+                                     'bulbasaur': {'ivysaur', 'venusaur'}, 'ivysaur': {'venusaur'}})
+        R = lambda u, pid, iv: {'uid_hex': u, 'pokemon_id': pid, 'iv_total': iv, 'cp': 500}
+        no, nop = (lambda r: False), (lambda r: [])
+        # five spare shadow Pancham, neither stage registered: ONE is held, the best -- purify it, then evolve it on
+        T.update({'p%d' % i: {'pangoro'} for i in range(5)})
+        P = [R('p%d' % i, 674, 10 + i) for i in range(5)]
+        got = purify_picks(P, G, lambda d: False, no, nop)
+        assert got == {'p4': [('dex', 674), ('evolve', ('pangoro', []))]}, got
+        assert purify_picks(P, G, lambda d: True, no, nop) == {}, 'both registered: every copy may go'
+        assert purify_picks(P, G, lambda d: d == 674, no, nop) == {'p4': [('evolve', ('pangoro', []))]}, 'only the later stage is missing'
+        assert purify_picks(P, G, lambda d: d == 674, no, nop, way={675}) == {}, 'a purified copy he keeps can already become it'
+        # a free Pangoro is there to purify directly: each species its own copy, nothing to evolve
+        T['g1'] = set()
+        got = purify_picks(P + [R('g1', 675, 5)], G, lambda d: False, no, nop)
+        assert got == {'p4': [('dex', 674)], 'g1': [('dex', 675)]}, got
+        # a branch: two missing ends take two copies, the third may go
+        T.update(w1={'poliwrath', 'politoed'}, w2={'poliwrath', 'politoed'}, w3={'poliwrath', 'politoed'})
+        got = purify_picks([R('w1', 61, 30), R('w2', 61, 20), R('w3', 61, 10)], G, lambda d: d == 61, no, nop)
+        assert got == {'w1': [('evolve', ('politoed', []))], 'w2': [('evolve', ('poliwrath', []))]}, got
+        # a line: the middle and the final stage both missing -- one Bulbasaur walks the whole path
+        T.update(b1={'ivysaur', 'venusaur'}, b2={'ivysaur', 'venusaur'})
+        B = [R('b1', 1, 20), R('b2', 1, 30)]
+        got = purify_picks(B, G, lambda d: d == 1, no, nop)
+        assert got == {'b2': [('evolve', ('venusaur', ['ivysaur']))]}, got
+        # a hundo-to-be and a PvP keeper-to-be are held whatever the Pokedex says; the Pokedex copy is one already held
+        got = purify_picks(B, G, lambda d: d != 1, lambda r: r['uid_hex'] == 'b1',
+                           lambda r: [('ul', 'venusaur', 2)] if r['uid_hex'] == 'b2' else [])
+        assert got == {'b1': [('hundo', None)], 'b2': [('pvp', [('ul', 'venusaur', 2)]), ('dex', 1)]}, got
+        assert purify_picks([], G, lambda d: False, no, nop) == {}
+    finally:
+        align_targets = saved
+    # the copy after purifying: +2 per IV and 15 at most, no longer a shadow, level 25 at least, the plain ranks in the chain
+    from pvp_iv_rule import chain_stage_ranks
+    BS = {'pancham': {'atk': 145, 'def': 107, 'hp': 167}}
+    r = {'uid_hex': 'x', 'species_name': 'Pancham', 'form': 0, 'iv_atk': 14, 'iv_def': 0, 'iv_sta': 13, 'iv_total': 27,
+         'level': 8.0, 'cp': None, 'fresh_alignment': 1}
+    w = purified_copy(r, BS, {'pangoro'}, lambda st, a, d, s, cap: {'pancham': 7, 'pangoro': 3}.get(st) if cap == GL_CAP else None)
+    assert (w['iv_atk'], w['iv_def'], w['iv_sta'], w['iv_total'], w['fresh_alignment'], w['level']) == (15, 2, 15, 32, 2, 25.0), w
+    assert w['cp'] == cp_at('pancham', 15, 2, 15, 25.0, BS) and w['cp'] > 0 and r['iv_atk'] == 14 and r['fresh_alignment'] == 1
+    assert chain_stage_ranks(w, 'gl') == [('pancham', 7), ('pangoro', 3)] and chain_stage_ranks(w, 'ul') == [], w
+    assert purified_copy(dict(r, level=30.0), BS, set(), lambda *a: None)['level'] == 30.0, 'a level above 25 stays'
+    assert purified_copy(dict(r, iv_atk=13, iv_def=13, iv_sta=14), BS, set(), lambda *a: None)['iv_total'] == 45
+    print('purify_picks selftest OK')
 
 
 def main():
@@ -2377,6 +2543,25 @@ def main():
         print(f"[evolving] {len(_ev_adv)} kept copies are told to evolve and count toward no minimum; {_ev_added} more kept so "
               f"no kind falls under its minimum once they have evolved ({_ev_round} pass(es))"
               + (' -- [WARN] still adding after 8 passes' if _ev_n else ''), flush=True)
+    # PURIFY FIRST (user 2026-12-04: "please remember to make the most of the ones i catch ... i also have a purified dex to complete
+    # but we don't need to neccasily keep them. and also some can be purifield to be advantagoues IVs like PVP or hundos or etc."):
+    # a shadow no rule above keeps leaves the pile when purifying it gives a purified Pokedex entry he lacks, a 15/15/15, or a
+    # spread the PvP rules keep (purify_picks). After everything else, so it only adds keeps; its tag says Purify.
+    if keep_config.rule_enabled('purify_first'):
+        try:
+            _pf = purify_now(rows, lambda u: bool(keep.get(u)), _EVO_GRAPH, BS)
+        except Exception as _e:      # the what-if could not be made: EVERY free shadow stays (a failed check never lets one go)
+            _pf = {r['uid_hex']: [] for r in rows if r['fresh_alignment'] == 1 and not keep.get(r['uid_hex'])}
+            print(f"[purify first] [WARN] not computed ({type(_e).__name__}: {_e}) -- all {len(_pf)} spare shadow(s) are held "
+                  f"until it is; fix the cause", flush=True)
+        for _u in _pf:
+            mark(_u, 'purify')
+        _pfn = defaultdict(int)
+        for _v in _pf.values():
+            for _k in {k for k, _d in _v}:
+                _pfn[_k] += 1
+        print(f"[purify first] {len(_pf)} spare shadow(s) held to purify -- a Pokedex entry {_pfn['dex']}, an evolution's entry "
+              f"{_pfn['evolve']}, a hundo {_pfn['hundo']}, a PvP keeper {_pfn['pvp']}", flush=True)
     # ---- KEEP / TRANSFER ----
     allu = {r['uid_hex'] for r in rows}
     keepu = set(keep)

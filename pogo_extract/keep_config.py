@@ -150,6 +150,10 @@ DEFAULTS = {
         #                                 stage a held copy can still become but none of that kind holds keeps ONE spare that can
         #                                 become it (keep_policy.align_line_picks; user 2026-11-16: "culling pokemon i dont have all
         #                                 shadow or purified evos of"); OFF = as before
+        "purify_first": False,          # PURIFY FIRST -- a shadow no rule keeps leaves the pile when purifying it gives a purified
+        #                                 Pokedex entry you lack, a 15/15/15 or a spread the PvP rules keep; it wears the Purify
+        #                                 tag (keep_policy.purify_picks; user 2026-12-04: "please remember to make the most of
+        #                                 the ones i catch"); OFF = as before
         "hundo_combup": False,          # evolve advice -- a 15/15/15 is told to evolve into a later stage of its line where you hold
         #                                 no hundo: the final stage first, ONE per stage, a lone hundo too (granular_tags.hundo_advice;
         #                                 user 2026-11-18: "if i have 3 hundo charmamander, then id like one for each stage filling in

@@ -26,6 +26,7 @@ ORDER = [
     'Transfer',                        # FIRST (user 2026-09-30: "can you please put the transfers tag on top?")
     # WHAT TO DO, ON TOP (user 2026-09-26: "And always put them on top."): Stop at <stage> (spliced in below), then the
     # dust advice. Names say the action (granular_tags POWER_UP_GL / SECOND_MOVE).
+    'Purify',                          # a spare shadow worth more purified than released (user 2026-12-04, purify_first)
     'Evolve to Mid', 'Evolve to Final', 'Evolve Needs Item', 'Evolve Needs Task',   # ONE evolve tag per copy (2026-11-15)
     'Power Up to 1500', 'Power Up to 2500', 'Unlock 2nd Move',
     # HIS four hundo power-up buckets are things to act on too (user 2026-11-18: "I also want the actionable tags at the

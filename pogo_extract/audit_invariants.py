@@ -343,6 +343,8 @@ AXES = {
     'regular_min':      dict(model='capped', cap_key='regular_min', per_sp=False, reasons=['regular_min']),
     # every shadow / purified stage held keeps a copy, and every stage of that kind it lacks one spare (user 2026-11-16)
     'align_lines':      dict(model='keep_all', cap_key=None, per_sp=False, reasons=['align_line']),
+    # a spare shadow worth purifying leaves the pile: a purified Pokedex entry, a 15/15/15 or a PvP keeper to be (user 2026-12-04)
+    'purify_first':     dict(model='keep_all', cap_key=None, per_sp=False, reasons=['purify']),
     'pvp_iv':           dict(model='keep_all', cap_key=None, per_sp=False, reasons=['gl_iv', 'ul_iv']),
     'pvp_spread':       dict(model='keep_all', cap_key=None, per_sp=False, reasons=['pvp_spread']),
     'pvp_rank':         dict(model='keep_all', cap_key=None, per_sp=False, reasons=['pvp_rank']),
@@ -386,6 +388,7 @@ MARK_MODEL = {
     'pattern_min': 'capped',      # the [:short] top-up slice per pattern / form (2026-11-07)
     'regular_min': 'capped',      # the [:short] top-up slice per species + form, regular copies only (2026-11-12)
     'align_line': 'uncapped',     # one copy per slot of a maximum matching (2026-11-16), never a slice
+    'purify': 'uncapped',         # every pick of purify_picks (2026-12-04), never a slice
 }
 
 ENGINE = 'system/scripts/keep_policy.py'
@@ -4164,7 +4167,9 @@ def check_tag_vocabulary(con):
         _buckets = []
         fail(WARN, 'game_opportunities.HUNDO_TAGS is not readable (%s: %s) -- cannot say his hundo buckets sit on top'
              % (type(e).__name__, e), 'Fix the import; order_tags.ORDER lists the four bucket names after Unlock 2nd Move.')
-    order, act = _module_const('system/scripts/order_tags.py', 'ORDER'), ['Transfer'] + list(ev) + list(dust) + _buckets
+    # Purify (2026-12-04, keep rule purify_first) is something he acts on too: it sits with them, under Transfer
+    order, act = (_module_const('system/scripts/order_tags.py', 'ORDER'),
+                  ['Transfer', gt.SIMPLE['purify']] + list(ev) + list(dust) + _buckets)
     if not isinstance(order, (list, tuple)):
         fail(WARN, 'order_tags.ORDER is not readable as a literal list -- cannot say the action tags sit on top',
              'Keep ORDER a plain list literal in system/scripts/order_tags.py.')
@@ -4173,7 +4178,7 @@ def check_tag_vocabulary(con):
         low = [t for t in act if t not in order] + [t for t in act if t in order and order.index(t) > first]
         if low:
             fail(WARN, 'action tag(s) missing from order_tags.ORDER or listed below a reference tag: %s' % low,
-                 'User 2026-09-26: "always put them on top." Put every evolve tag, Power Up / Unlock 2nd Move and his four '
+                 'User 2026-09-26: "always put them on top." Put Purify, every evolve tag, Power Up / Unlock 2nd Move and his four '
                  'hundo buckets at the head of ORDER; an unlisted tag sorts below every listed one on the phone.')
         else:
             ok('order_tags.ORDER lists the %d action tags first (%s)' % (len(act), ', '.join(act)))

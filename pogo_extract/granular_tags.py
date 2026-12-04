@@ -183,6 +183,10 @@ SIMPLE = {
     # this one: evolved, it becomes that species' Best GL / UL (2026-10-29). Rank-free. Named 'Evo Best
     # GL / UL' until 2026-09-30 (THE SECOND FOLD above).
     # (2026-11-15) pvp_combup_gl / _ul carry no label of their own any more: the advice table gives the copy its ONE evolve tag
+    # 2026-12-04 (user: "please remember to make the most of the ones i catch ... i also have a purified dex to complete ...
+    # some can be purifield to be advantagoues IVs like PVP or hundos"): keep rule purify_first -- a spare shadow held because
+    # purifying it gives a Pokedex entry, a hundo or a PvP keeper. The tag is the action; the cull report says what each one gives.
+    'purify': 'Purify',
     'rank_unknown': 'Safety Hold',       # was 'Rank Unknown' -- it is a HOLD, not a rank
     'data_incomplete': 'Safety Hold',    # same meaning: kept because the data was not trustworthy
 }
