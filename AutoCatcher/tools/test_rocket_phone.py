@@ -66,7 +66,7 @@ def read_checks():
           "ONE hook, the scheduler's LateUpdate: every game call rides on the game's own thread")
     ex = js.split("rpc.exports = {", 1)[1]
     body = lambda name: re.search(r"\n  %s: function \([^)]*\) \{(.*?)\},\n" % name, ex, re.S)
-    for name in ("roster", "opts", "swap", "open", "team", "auto", "fastmg", "moves", "calc", "cht", "faroute"):
+    for name in ("roster", "opts", "swap", "pick", "open", "team", "auto", "fastmg", "moves", "calc", "cht", "faroute"):
         m = body(name)
         check(m is not None and "call(" not in m.group(1) and "RINV" not in m.group(1), "export %s only sets a flag or a number (no game call from Frida's own thread)" % name)
     for name in ("install", "stops", "state", "radar", "fa", "diag", "diagDone"):
@@ -75,6 +75,15 @@ def read_checks():
     have = {re.sub(r"([A-Z])", lambda m: "_" + m.group(1).lower(), n) for n in re.findall(r"\n  ([A-Za-z]+): function", ex)}
     check(used <= have, "every export the Python side calls exists in the script: missing %s" % sorted(used - have))
     check("if (ROST.want && !/(^| > )CombatVNextBattleState(Shim)?( > |$)/.test(CHAIN)) rosterTick();" in js, "the bag is never read during a battle")
+    # the first live run from the phone (12-04): what it showed, and what Benny asked for while it ran
+    check("B.pick = {at: now, obj: ALLY.obj, cps: null, n: 0, last: 0};" in js and "    chargedTick(now, bs);\n    try { pickTick(bs, now); } catch (eP) {" in js and "B.pick = null; }   /* anything wrong" in js,
+          "a faint opens a pick, and the fight tick serves it (the game's 10 s countdown is not waited for)")
+    pk = js.split("function pickTick(bs, now) {", 1)[1].split("\nfunction chargedTick", 1)[0]
+    check("call(M.swapBtn, byCp[cp], 'Swap')" in pk and "input" not in pk.replace("the fight input", ""), "the pick is the reserve button's own Swap(), in the game (no screen tap)")
+    check("if (now - q.at > 12000)" in pk and "now - q.last < 700" in pk, "the pick is tried at most every 0.7 s, for at most 12 s")
+    check("if (B.cmAt && B.cmSeen && now - B.cmAt < 16000) return;" in js, "no charged tap while our own charged move is still playing")
+    check("if (!blkS) { var q = SWAPQ; SWAPQ = null; swapNow(bs, q); }" in js and "now - SWAPQ_AT > 9000" in js, "a swap waits for the fight's input to open (9 s at most)")
+    check("var cc = CALC.ch[k], cd = (cc.dmg || 0) * KD," in js and "if (fdOk) KD = fdM / CALC.fd;" in js, "charged damage is scaled by what the fast move really does")
     check("I32C.writeS32(1); var okb = call(M.mdButton, tg, 'ButtonPressed', [I32C])" in js, "'Use your Rocket Radar?' is answered in-game with ModalEvent.OK (1)")
     check("GIOVANNI" in py and '(r["ch"] or 0) != GIOVANNI' in py, "Giovanni (the Super Rocket Radar) is never a target")
     check('706' not in py and '708' not in py, "no Golden Razz / Silver Pinap id in the Python side")
@@ -218,6 +227,15 @@ def rule_checks():
                 check(rr.went_away({"v": True}, 4242, time.time() - 5), "the game restarted (another pid) right after the attach: noted")
             finally:
                 rr.game_pid = was_pid
+
+            # after a faint: who goes in (the best one for the opponent on the field; the buddy only when clearly better)
+            po = rr.pick_order
+            check(po(["a", "b", "c"], {"a": False}, "a", None, {"b": 10.0, "c": 9.0}.get) == ["c", "b"], "no buddy slot: the quickest reserve first")
+            check(po(["a", "b", "c"], {"a": False}, "a", "c", {"b": 10.0, "c": 9.0}.get) == ["b", "c"], "the buddy a little better: the other reserve still goes first (BUDDY LAST)")
+            check(po(["a", "b", "c"], {"a": False}, "a", "c", {"b": 10.0, "c": 6.9}.get) == ["c", "b"], "the buddy clearly better (30 %): the buddy goes in")
+            check(po(["a", "b", "c"], {"a": False, "b": False}, "a", "c", {}.get) == ["c"], "a fainted reserve is never picked")
+            check(po(["a", "b", "c"], {}, "a", "c", {}.get) == ["b", "c"], "nothing known about the opponent: team order, the buddy last")
+            check(po(["a", "b", "c"], {"b": False, "c": False}, "a", None, {}.get) == [], "no reserve alive: nobody")
 
             # the first bag read: he may be in another app (the app itself, right after the flip) or in a battle -- both are
             # waited for; only 'on screen, no battle, and still no answer' is a failure
