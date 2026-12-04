@@ -1689,6 +1689,8 @@ const queue = (a, ents) => { const live = {}; Object.keys(ents).forEach(k => { l
 const rp = (o) => Object.assign({st: 1, p: {1: 0.5, 2: 0.6, 3: 0.7}, t: NOW + 500, strong: 0, shiny: 0}, o);
 const lk = (pid) => Object.assign(ent(pid), {st: 'open', tOpen: NOW, opens: 1, peek: 1});
 api = dmk();
+api.set('CFG.throwGapMs', 0);   // WHO is thrown at is what this checks, not when: all five in one tick (ONE THROW AT A TIME,
+                                // 2026-12-04, has its own checks in catcher_yield_sim.js -- here it would take five ticks)
 res.dustCfg = [Object.keys(api.get('CFG.skipSp')).length === dust.skip1.length, JSON.stringify(api.get('CFG.skipWx')), api.get('CFG.peek'),
                api.get('CFG.skipSp')[B], api.get('CFG.skipSp')[K] || 0];
 const dop = [], dth = [];
