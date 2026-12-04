@@ -418,7 +418,7 @@ function monInfo(ps) {   /* the PokemonProto behind a BattlePokemonState: id, de
 }
 var OPP_OBJ = '', BPP = {}, DFORM = {}, BTXT = {}, BTOLD = '';
 var DLG = {at: 0, n: 0}, FA = {at: 0, gap: 0, n: 0, miss: 0, gain: 0, lastInc: 0, period: 0, route: 'pressrel', since: 0, told: '', failed: {},
-          ri: 0, fightMs: 0, lastTick: 0, triesOnRoute: 0, holdAt: 0, holding: false, landedRoute: '', flags: ''}, SWAPQ = null;
+          ri: 0, fightMs: 0, lastTick: 0, triesOnRoute: 0, holdAt: 0, holding: false, landedRoute: '', flags: ''}, SWAPQ = null, KD = 1;
 var FA_ROUTES = ['pressrel', 'onpressed', 'hold', 'tap'], DIAG = false, DIAG_DONE = false, CALC = null, CH_T = 5000, ITEMS = {frag: -1, radar: -1, sradar: -1, at: 0}, IT_AT = 0;
 var BUDLAST = true, DOFF = {form: -1, alignment: -1}, ROST = {want: false, nodes: null, i: 0, rows: [], n: 0}, ROST_MINCP = 1500;
 function delegNames(d) {   /* who listens to a gesture's invoker: target class + method name (the delegate's own fields) */
@@ -580,7 +580,7 @@ function allyState(bs) { try { return sideMon(bs, O.vsAlly); } catch (e) { retur
 function trackAlly(now, a) {
   if (!a) return;
   if (a.obj !== ALLY.obj) { ALLY = {obj: a.obj, e: a.e, hp: a.hp, max: a.max}; FA.lastInc = 0; FA.period = 0; FA.since = now; var am = monInfo(a.ps); send({k: 'ally', hp: a.hp, max: a.max, id: am ? am.id : null, dex: am ? am.dex : null}); return; }
-  if (a.hp <= 0 && ALLY.hp > 0) send({k: 'faint', max: a.max});
+  if (a.hp <= 0 && ALLY.hp > 0) { send({k: 'faint', max: a.max}); B.pick = {at: now, obj: ALLY.obj, cps: null, n: 0, last: 0}; }
   if (a.e > ALLY.e) { send({k: 'energy', e: a.e}); FA.gain = now;
     if (FA.lastInc && now - FA.lastInc > 400 && now - FA.lastInc < 3000) { var dd = now - FA.lastInc; FA.period = FA.period ? 0.6 * FA.period + 0.4 * dd : dd; }
     FA.lastInc = now; }
@@ -598,10 +598,45 @@ function effText(d) {   /* the button's own effectiveness label ("SUPER EFFECTIV
     if (O.txt === undefined) O.txt = fieldBy(OGC(t), function (n, ty) { return /^m_[Tt]ext$/.test(n) && ty === 'System.String'; });
     return O.txt >= 0 ? str(t.add(O.txt).readPointer()).toUpperCase() : ''; } catch (e) { return ''; }
 }
+function pickTick(bs, now) {   /* Benny 12-04: "when my pokemon is defeated, you need to select the next pokemon faster" -- the game's own prompt was left to count down (13 s per faint, 3 of 3); now the wanted reserve's own button gets its Swap() */
+  var q = B.pick; if (!q) return;
+  if (!M.swapBtn) { B.pick = null; return; }
+  if (ALLY.obj !== q.obj && ALLY.hp > 0) { say('pick', 'the next Pokemon is out ' + ((now - q.at) / 1000).toFixed(1) + ' s after the faint (' + (q.n ? q.n + ' in-game pick' + (q.n > 1 ? 's' : '') + ', the last on the ' + q.src + ' button' : 'the game sent it') + ')'); B.pick = null; return; }
+  if (now - q.at > 12000) { say('pick', 'no pick took in 12 s -- the game sends one in by itself'); B.pick = null; return; }
+  if (now - q.at < 500 || now - q.last < 700) return;   /* the faint plays first; one try per 700 ms */
+  if (!q.cps && now - q.at < 1500) return;              /* the host's order (the best counter first) is on its way */
+  if (q.cps && !q.cps.length) { say('pick', 'no reserve is alive -- nothing to send in'); B.pick = null; return; }
+  var gui = battleGui(bs), btns = [], open = -1;
+  if ((!B.pw || B.pw.isNull()) && now - (B.pwTry || 0) > 700) {   /* the game's own 'choose the next one' prompt: looked up once per battle */
+    B.pwTry = now; var pwl = []; if (!gui.isNull()) findAll(gui, 'CombatVNextSwapPromptWidget', 4, {}, pwl, 1); B.pw = pwl.length ? pwl[0] : NULL; }
+  var hasPw = !!B.pw && !B.pw.isNull();
+  if (hasPw) {
+    if (O.spOpen === undefined) O.spOpen = fieldBy(OGC(B.pw), function (n, t) { return n === '<IsOpen>k__BackingField' && /Boolean$/.test(t); });
+    open = O.spOpen >= 0 ? B.pw.add(O.spOpen).readU8() : -1;
+    if (open === 0 && now - q.at < 3500) return;   /* the prompt is not open yet (after 3.5 s it is tried anyway) */
+    var pb = []; findAll(B.pw, 'SwapButtonVNext', 3, {}, pb, 6); pb.forEach(function (b) { btns.push({b: b, src: 'prompt'}); });
+  }
+  var ob = []; if (!gui.isNull()) findAll(gui, 'SwapButtonVNext', 5, {}, ob, 10); if (!ob.length) findAll(bs, 'SwapButtonVNext', 6, {}, ob, 10);
+  ob.forEach(function (b) { if (!btns.some(function (x) { return x.b.equals(b); })) btns.push({b: b, src: 'side'}); });   /* a reserve's other button: tried as well */
+  q.last = now;
+  var byCp = {}, seen = [];
+  btns.forEach(function (x) {
+    var t1 = O.sbCp >= 0 ? textOf(x.b.add(O.sbCp).readPointer()) : '', t2 = O.sbCpC >= 0 ? textOf(x.b.add(O.sbCpC).readPointer()) : '';
+    var c = parseInt(String(t1).replace(/[^0-9]/g, ''), 10) || parseInt(String(t2).replace(/[^0-9]/g, ''), 10) || 0;
+    seen.push(x.src + ' ' + c); if (c > 0) (byCp[c] = byCp[c] || []).push(x); });
+  if (!q.told) { q.told = true; say('pick', 'buttons ' + JSON.stringify(seen) + '; the prompt ' + (hasPw ? 'found, open ' + open : 'not found') + '; wanted ' + JSON.stringify(q.cps) + ' (' + (now - q.at) + ' ms after the faint)'); }
+  var want = (q.cps && q.cps.length) ? q.cps.filter(function (c) { return byCp[c]; }) : [];
+  if (!want.length) want = Object.keys(byCp).map(Number);
+  if (!want.length) return;
+  var cp = want[Math.floor(q.n / 4) % want.length], list = byCp[cp], x = list[q.n % list.length]; q.n++; q.src = x.src;   /* four tries per reserve (2.8 s: the one picked may still be walking in), the wanted one first, on every button it has */
+  var ok = call(M.swapBtn, x.b, 'Swap') !== null;
+  say('pick', 'in-game Swap() on the CP ' + cp + ' reserve (' + x.src + ' button, try ' + q.n + ', ' + (now - q.at) + ' ms after the faint): ' + (ok ? 'called' : 'threw'));
+}
 function chargedTick(now, bs) {
   var e = enemyState(bs); trackEnemy(now, e); trackAlly(now, allyState(bs));
   if (!e || !(e.max > 0) || !(e.hp > 0)) return;   /* no opponent standing (fainted / switching): a charged tap now is lost (01:34:37) */
   if (now - (B.oppAt || 0) < 1500) return;   /* the next opponent is still coming in: a charged tap now is lost (01:24:08) */
+  if (B.cmAt && B.cmSeen && (B.oppAt || 0) < B.cmAt && now - B.cmAt < 16000) return;   /* 12-04: our charged move is still playing on the same opponent (its minigame was seen, the fight input has not reopened): a tap now is lost. A new opponent's entry tap is not held back */
   if (B.chargeLock && now - B.chargeAt < Math.max(1500, ((CALC && CALC.period) || FA.period || 2500) + 700)) return;   /* one tap per charge; if no minigame came, again after one fast move */
   B.chargeLock = false;
   try { var dir0 = ptrField(bs, K.BattleState, /IBattleDirector$/); if (!dir0.isNull() && unboxB(call(M.inputBlocked, dir0, 'InputBlocked'))) return; } catch (e0) {}   /* "Go, X!" / swaps: a tap now is lost */
@@ -623,13 +658,15 @@ function chargedTick(now, bs) {
     r.mult = /SUPER/.test(r.eff) ? 1.6 : (/NOT VERY/.test(r.eff) ? 0.625 : 1.0); r.dmg = (m.power || 60) * r.mult; });
   var why = '';
   if (oppSh === 0 && CALC && CALC.ch && e && e.hp > 0) {   /* Benny's grand calculus: the fastest defeat in real seconds */
-    var fdM = fastDmg(), fdN = (fdM && (!CALC.fd || (fdM > 0.4 * CALC.fd && fdM < 2.5 * CALC.fd))) ? fdM : CALC.fd, per = CALC.period || FA.period || 1000, fe = CALC.fe || 5;   /* measured unless it is off; the move's own duration */
+    var fdM = fastDmg(), fdOk = fdM && CALC.fd && fdM > 0.4 * CALC.fd && fdM < 2.5 * CALC.fd, per = CALC.period || FA.period || 1000, fe = CALC.fe || 5;   /* measured unless it is off; the move's own duration */
+    if (fdOk) KD = fdM / CALC.fd;   /* 12-04: grunts' Pokemon took ~25% less than the game-master numbers say (boosted defense): what our fast move really does scales the charged moves too, and the next opponent starts from it */
+    var fdN = fdOk ? fdM : (fdM && !CALC.fd ? fdM : (CALC.fd ? Math.max(1, CALC.fd * KD) : 0));
     if (fdN > 0) {
       var fastKO = Math.ceil(e.hp / fdN) * per, best = {k: 'fast', t: fastKO, w: 0};
       Object.keys(CALC.ch).forEach(function (k) {
-        var cc = CALC.ch[k], need = Math.max(0, (cc.cost || 0) - ALLY.e), w = Math.ceil(need / fe), hp2 = e.hp - w * fdN;
+        var cc = CALC.ch[k], cd = (cc.dmg || 0) * KD, need = Math.max(0, (cc.cost || 0) - ALLY.e), w = Math.ceil(need / fe), hp2 = e.hp - w * fdN;
         if (hp2 <= 0) return;   /* the fast attacks finish it while waiting for this one */
-        var t = w * per + CH_T + Math.ceil(Math.max(0, hp2 - cc.dmg) / fdN) * per;
+        var t = w * per + CH_T + Math.ceil(Math.max(0, hp2 - cd) / fdN) * per;
         if (t < best.t) best = {k: k, t: t, w: w};
       });
       var pick = null; ready.forEach(function (r) { if (normName(r.name) === best.k) pick = r; });
@@ -641,7 +678,7 @@ function chargedTick(now, bs) {
         return;
       }
       if (pick) { ready = [pick].concat(ready.filter(function (r) { return r !== pick; }));
-        why = ' [fastest: ' + (best.t / 1000).toFixed(1) + ' s vs fast only ' + (fastKO / 1000).toFixed(1) + ' s, ~' + (CALC.ch[best.k].dmg) + ' HP]'; }
+        why = ' [fastest: ' + (best.t / 1000).toFixed(1) + ' s vs fast only ' + (fastKO / 1000).toFixed(1) + ' s, ~' + Math.round(CALC.ch[best.k].dmg * KD) + ' HP' + (KD !== 1 ? ' (x' + KD.toFixed(2) + ' of the book)' : '') + ']'; }
       else why = ' [energy full, not the last opponent]';
     }
   }
@@ -695,6 +732,7 @@ function autoTick(now, tg, tn) {
     if (B.mgStart && !B.mgTold) say('minigame', 'ended, score ' + (O.chalObs >= 0 ? B.chal.add(O.chalObs).readFloat().toFixed(2) : '?') + ' after ' + B.mgHits + ' hit reports');
     B.mgStart = 0;
     chargedTick(now, bs);
+    try { pickTick(bs, now); } catch (eP) { sayOnce('pickerr', 'pick: ' + eP); B.pick = null; }   /* anything wrong: the game's own countdown picks, as before */
     if (SWAPQ) { var q = SWAPQ; SWAPQ = null; swapNow(bs, q); }
     fastTick(bs, now);
     return 'fight';
@@ -805,6 +843,7 @@ rpc.exports = {
   faroute: function (r) { var i = FA_ROUTES.indexOf(r); if (i >= 0) { FA.ri = i; FA.route = r; } return FA.route; },
   diagDone: function () { return DIAG_DONE; },
   swap: function (cp) { SWAPQ = cp; return true; },
+  pick: function (cps) { if (B.pick) B.pick.cps = (cps || []).map(Number); return true; },   /* after a faint: the reserves to send in, the wanted one first (their CP labels) */
   fa: function () { return {n: FA.n, miss: FA.miss, route: FA.route, period: Math.round(FA.period)}; },
   moves: function (arr) { CHM = [(arr || [])[0] || null, (arr || [])[1] || null]; return true; },
   install: function () {
@@ -1238,6 +1277,18 @@ def first_roster(ev, on_scr, in_battle, leave, say, slice_s=3.0, need_s=25.0, of
     return "got"
 
 
+def pick_order(team, alive, act, buddy, cost):
+    """After a faint: the living reserves, the one to send in first. cost(i) = seconds to beat the opponent on the field,
+    weighed by what it does to us (None = not known). The buddy goes in before another reserve only when it is clearly
+    better (30 %: the swap's own rule) -- BUDDY LAST otherwise holds here too. buddy = None: no buddy slot."""
+    def key(i):
+        c = cost(i)
+        c = 9e9 if c is None else float(c)
+        return c / 0.7 if (buddy is not None and i == buddy) else c
+
+    return sorted([i for i in team if i != act and alive.get(i, True)], key=key)
+
+
 def teleport(lat, lng):
     return ch.adb("am start-foreground-service -n com.theappninjas.fakegpsjoystick/.service.OverlayService "
                   "-a theappninjas.gpsjoystick.TELEPORT --ef lat %.7f --ef lng %.7f" % (lat, lng)).strip()[-120:]
@@ -1338,8 +1389,11 @@ def main():
         log("DONE: " + text)
         return EXIT_DONE
 
-    if os.path.exists(STOPFILE):
-        os.remove(STOPFILE)
+    try:
+        if os.path.exists(STOPFILE):
+            os.remove(STOPFILE)
+    except OSError as e:                           # (a file root made: Termux cannot remove it, and it would end every runner right after its attach)
+        return out_stop("the stop file cannot be removed (%s) -- ask Claude" % str(e)[:80])
     try:
         rc.load()
     except Exception as e:
@@ -1543,6 +1597,36 @@ def main():
         except Exception as e:
             log("swap: %s" % e)
 
+    def pick_next():
+        """Our Pokemon fainted: the living reserves, the best one for the opponent on the field first -> the JS calls that
+        reserve's own button in the game's prompt (Benny 12-04: "select the next pokemon faster"; the countdown was run
+        out before: 13 s per faint)."""
+        try:
+            team, pool, alive = box.get("team") or [], box.get("pool") or {}, box.get("alive") or {}
+            p, costs = box.get("opp") or {}, {}
+            ps = rc.species(p.get("dex") or 0, p.get("form") or 0) if p else None
+            if ps:
+                leader = ((box.get("party") or {}).get("lineup") or "") in rc.LEADERS.values()
+                ohp = int(p.get("max") or 150)
+                osh = (p.get("sha") if isinstance(p.get("sha"), int) and 0 <= p.get("sha") <= 3 else 2) if leader else 0
+                for i in team:
+                    if i in pool:
+                        try:
+                            costs[i] = rc.ttd(pool[i], ps[3], ps[:3], ohp, osh)[0] * (rc.score(pool[i], [(ps[3], 1.0)], 0.55 if leader else 1.0)[1] ** 0.5)
+                        except Exception:
+                            pass
+            bud = ((box.get("party") or {}).get("info") or {}).get("buddy") if box["o"]["buddy"] else None
+            order = [i for i in pick_order(team, alive, box.get("active"), bud, costs.get) if i in pool]
+            box["ex"].pick([int(pool[i]["cp"]) for i in order] if (order or (team and pool)) else [0])   # [] = no reserve is alive; [0] = not known: any button
+            log("pick     next: %s" % (", ".join("%s CP %d%s" % (pool[i]["name"], pool[i]["cp"], " (%.0f s)" % costs[i] if i in costs else "")
+                                                 for i in order) or "no living reserve known -- any button"))
+        except Exception as e:
+            log("pick: %s" % e)
+            try:
+                box["ex"].pick([0])
+            except Exception:
+                pass
+
     def on_msg(m, d):
         if m.get("type") != "send":
             log("JS %s" % json.dumps(m)[:400])
@@ -1604,6 +1688,7 @@ def main():
             box.setdefault("alive", {})[box["active"]] = False
         if k == "faint":
             log("faint    our Pokemon fainted (%s HP max) -- next pick" % p.get("max"))
+            threading.Thread(target=pick_next, daemon=True).start()
             return
         if k == "energy":
             cyc["hits"] = cyc.get("hits", 0) + 1

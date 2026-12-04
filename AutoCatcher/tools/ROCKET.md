@@ -73,6 +73,28 @@ The preflight is read-only (attach, read the map / the radar parts / the bag / t
 Termux's own context, which is what the switch uses. A new runner file is picked up at the runner's next start; never edit
 `run_rocket.sh` in place while it runs (deploy.sh replaces the file, which is safe).
 
+## The first live run from the phone (12-04 10:21) and what it changed
+20 wins in a row in 24 minutes (40-114 s per cycle), Cliff and Sierra included. What it showed, and what Benny said while it ran:
+- **A faint cost 13 s** (3 of 3): nobody picked the next Pokemon, the game's own countdown ran out. Benny: "when my pokemon
+  is defeated, you need to select the next pokemon faster." Now the host sends the living reserves, best first for the
+  opponent on the field (`pick_order`: the buddy only when it is clearly better), and the JS calls that reserve's own
+  `SwapButtonVNext.Swap()` in the game's prompt (`CombatVNextSwapPromptWidget`), every 0.7 s until it is out: four tries
+  for the wanted one before the other, on every button that reserve has. The log says which button took.
+- **The minigame cut saves nothing.** tap -> fight per charged move: 10.0 s with the cut (8 of 8 that day, 47 of 47 on
+  12-03), 9.0-9.2 s with the full minigame (4 of 4, after Benny tapped Full at 10:31). Battles: 64 s on average cut (7),
+  59 s full (10). Full is the one to use: "Quick" costs about 1 s per charged move.
+- **The energy bar filling almost twice is by design**: a charged move stops all attacks for 10 s, so when the fast move
+  alone finishes the opponent sooner the energy is kept for the next one; a full bar is never left unused.
+- Charged taps during our own charged move's animation were lost (3 per move) and reset the tap -> fight clock: none now
+  while the same opponent is up (a tap at a new opponent's entry is not held back).
+- A swap asked for during the opening countdown is lost (the input is closed). Left as it is: a request is served at
+  once or not at all, never a stale one.
+- Reload after a deploy while the switch is on: `touch ~/pogo/tools/rocket_state/stop` AS THE TERMUX USER (RunCommandService).
+  The runner finishes its battle and leaves with exit code 0; the supervisor starts the new file 5 s later. A stop file
+  root made cannot be removed by the runner: it now stops before any attach instead of ending every new runner.
+- Damage against grunts was ~25% under the game-master numbers (boosted defense): the charged numbers are scaled by what
+  the fast move really does (`KD`), and the next opponent starts from that.
+
 ## Game facts the runner depends on (0.437)
 - The Rocket / GBL battle handler is `CombatVNextGestureHandler` (found with `UnityEngine.Object.FindObjectOfType`). A fast
   attack fires on touch-DOWN: `pressGesture.pressedInvoker`, then `releaseGesture.releasedInvoker`.
