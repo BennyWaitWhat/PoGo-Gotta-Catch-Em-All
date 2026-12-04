@@ -69,9 +69,17 @@ import java.util.TimeZone;
  * Rocket runner of 12-02/03 as a switch -- it jumps to Team GO Rocket, wins the fastest way, catches the shadow Pokemon,
  * repeats. It runs on the phone under its own supervisor (run_rocket.sh), like Gym Battle. Its options fold out under
  * the tile: who to fight, when to stop, how far to jump, buddy last, the quick minigame (Logic.rocket*).
+ * 1.12: one card per feature (Benny 2026-12-04: "the settings are messy, toggles not next to their options and etc ...
+ * make it beautiful and effective"). Until 1.11 the page was a list in the order things were built: the four catcher
+ * switches, Gym Battle, its mode, Rocket Battle, its options -- and only then what Auto-Catch catches (High stardust
+ * only) and feeds (Berries), two screens below its switch. Now every switch sits on top of its own card with its own
+ * options right under it: Catch + Spin (the one-tap button, the two switches, High stardust only, Berries, Transfer on
+ * Catch, then Perfect Throw and Tap to Move), Gym Battle (its mode), Rocket Battle (its five options), the two actions.
+ * A layout change only: no verb, no flag file, no tap handler and nothing in Logic changed.
  *
- * The page answers "is it working?" first (the header and one status card), then shows every switch as a big tile you
- * tap anywhere, a Berries picker, Transfer on Catch, and the two one-off actions. Three classes live in this file:
+ * The page answers "is it working?" first (the header and one status card), then has one card per feature: its switch
+ * is a tile you tap anywhere, its own options sit right under it; then the two one-off actions and the alerts. Three
+ * classes live in this file:
  *   Logic    -- every decision behind the screen (what a status means, when the PC counts as silent). No Android class
  *               in it, so a plain JVM can check it.
  *   Screen   -- builds the views, reads the phone's files every 4 s and sends the taps. It needs only a themed Context,
@@ -1020,7 +1028,7 @@ final class Logic {
 /** The whole screen. Builds the views, reads the phone's files every 4 s, sends the taps. */
 final class Screen {
     static final String TAG = "AutoCatcher";
-    static final String VERSION = "1.11";
+    static final String VERSION = "1.12";
 
     /** What the screen needs from the window it lives in (RenderProbe, which draws it off screen, passes a stand-in
      *  that only answers the question). */
@@ -1036,7 +1044,8 @@ final class Screen {
     static final int BG = 0xff0e1116, CARD = 0xff171c24, CARD_ON = 0xff12301f, LINE = 0xff262d38,
                      TEXT = 0xffe6edf3, DIMC = 0xff7d8a9b, FAINT = 0xff3a4350, YELLOW = 0xffffcb05, GREEN = 0xff3ad29f,
                      AMBER = 0xffe3b341, RED = 0xfff85149, BLUE = 0xff1f6feb, INK = 0xff0e1116,
-                     AMBER_FILL = 0xff2a2412;
+                     AMBER_FILL = 0xff2a2412,
+                     WELL = BG;   // 1.12: the fill of what is set into a card (a switch tile that is off, an option bar)
 
     static final String HOME = "/data/data/com.termux/files/home/pogo";
     static final String CTL = HOME + "/catcher_ctl.sh";
@@ -1175,6 +1184,7 @@ final class Screen {
         LinearLayout box;
         Toggle toggle;
         TextView status;
+        boolean inset;           // 1.12: set into a card -- off = the well's fill, the smaller corners
         int painted = -1;
     }
 
@@ -1267,7 +1277,12 @@ final class Screen {
         wl.setMargins(dp(4), dp(10), dp(4), 0);
         content.addView(whyLine, wl);
 
-        // App 1.6: both switches in one tap. A full-width button, so it is the first thing under the status card.
+        // 1.12 (Benny 2026-12-04: "the settings are messy, toggles not next to their options and etc ... make it beautiful
+        // and effective"): ONE CARD PER FEATURE. Its switch is a tile on top, its own options sit right under it, and
+        // nothing that belongs to another switch is in between. Only tiles, bars and buttons take a tap: a card never does.
+
+        // ---- Catch + Spin: the one-tap button (1.6), the two switches, what Auto-Catch catches and feeds, the two helpers
+        LinearLayout catchCard = card();
         bothBtn = centred(text("Start Catch + Spin", 15, INK, true));
         bothBtn.setClickable(true);
         bothBtn.setOnClickListener(new View.OnClickListener() {
@@ -1276,69 +1291,79 @@ final class Screen {
                 onBoth();
             }
         });
-        content.addView(bothBtn, lp(MATCH, dp(46), 12, 0));
+        catchCard.addView(bothBtn, lp(MATCH, dp(46), 0, 0));
 
         catchTile = tile("Auto-Catch", catchF, "catch-on", "catch-off", "catching nearby", "", 2);
         Tile tSpin = tile("Auto-Spin", spinF, "spin-on", "spin-off", "spinning stops", "", 2);
-        Tile tPerfect = tile("Perfect Throw", perfectF, "perfect-on", "perfect-off", "Excellent + curve", "", 2);
-        Tile tTap = tile("Tap to Move", tapF, "tap-on", "tap-off", "tap the map to move", "", 2);
-        content.addView(tileRow(catchTile, tSpin), lp(MATCH, WRAP, 10, 0));
-        content.addView(tileRow(tPerfect, tTap), lp(MATCH, WRAP, 10, 0));
-        gymTile = tile("Gym Battle", gymF, "gym-on", "gym-off", "", "", 3);
-        content.addView(gymTile.box, lp(MATCH, WRAP, 10, 0));
-        // Gym mode (1.8; Benny 2026-11-19: "make an option to gym mode in order vs one by one")
-        content.addView(section("GYM MODE", null), sectionLp());
-        gymModeBar = new Bar(gymModeF, new String[][]{{"In order", "0", "gym-order"}, {"One by one", "1", "gym-onebyone"}});
-        content.addView(gymModeBar.view, lp(MATCH, WRAP, 0, 0));
-        content.addView(gymModeBar.note, noteLp());
-        gymModeHint = text("", 12, DIMC, false);     // what the lit choice does
-        content.addView(gymModeHint, noteLp());
-
-        // Rocket Battle (1.11; Benny 2026-12-04: "add this feature as a button within the autocatcher app. with options")
-        rocketTile = tile("Rocket Battle", rocketF, "rocket-on", "rocket-off", "", "", 4);
-        content.addView(rocketTile.box, lp(MATCH, WRAP, 14, 0));
-        content.addView(rocketOptions(), lp(MATCH, WRAP, 0, 0));
+        catchCard.addView(tileRow(catchTile, tSpin), lp(MATCH, WRAP, 8, 0));
 
         // High stardust only (Benny 2026-11-18: "a catch mode that only catches high stardust pokemon (+ shinies)",
         // "inclusive of EVERY higher than avg stardust pokemon for that mode")
-        content.addView(section("HIGH STARDUST ONLY", null), sectionLp());
+        catchCard.addView(label("HIGH STARDUST ONLY", null), labelLp());
         dustBar = new Bar(dustF, new String[][]{{"Off", "0", "dust-off"}, {"All", "1", "dust-on"},
                                                 {"500+", "500", "dust-500"}, {"700+", "700", "dust-700"},
                                                 {"1,000+", "1000", "dust-1000"}});
-        content.addView(dustBar.view, lp(MATCH, WRAP, 0, 0));
-        content.addView(dustBar.note, noteLp());
+        catchCard.addView(dustBar.view, lp(MATCH, WRAP, 0, 0));
+        catchCard.addView(dustBar.note, noteLp());
         dustHint = text("", 12, DIMC, false);        // what the lit step means today (from the catcher's levels file)
-        content.addView(dustHint, noteLp());
+        catchCard.addView(dustHint, noteLp());
         dustWarn = text("", 12, AMBER, false);       // an old stardust list; the catcher reporting another setting
         dustWarn.setVisibility(View.GONE);
-        content.addView(dustWarn, noteLp());
+        catchCard.addView(dustWarn, noteLp());
 
         berryStock = text("", 12, DIMC, false);
         berryStock.setSingleLine(true);
-        content.addView(section("BERRIES", berryStock), sectionLp());
+        catchCard.addView(label("BERRIES", berryStock), labelLp());
         berryBar = new Bar(berryF, new String[][]{{"Off", "0", "berries-off"}, {"Pinap", "pinap", "berries-pinap"},
                                                   {"Razz", "razz", "berries-razz"}, {"Both", "1", "berries-on"}});
-        content.addView(berryBar.view, lp(MATCH, WRAP, 0, 0));
-        content.addView(berryBar.note, noteLp());
+        catchCard.addView(berryBar.view, lp(MATCH, WRAP, 0, 0));
+        catchCard.addView(berryBar.note, noteLp());
 
-        tocSection = section("TRANSFER ON CATCH", null);
-        content.addView(tocSection, sectionLp());
+        tocSection = label("TRANSFER ON CATCH", null);   // hidden with its box until the settings file exists (paintToc)
+        catchCard.addView(tocSection, labelLp());
         tocCardView = tocCard();
-        content.addView(tocCardView, lp(MATCH, WRAP, 0, 0));
+        catchCard.addView(tocCardView, lp(MATCH, WRAP, 0, 0));
 
-        content.addView(section("ACTIONS", null), sectionLp());
-        content.addView(actions(), lp(MATCH, WRAP, 0, 0));
+        Tile tPerfect = tile("Perfect Throw", perfectF, "perfect-on", "perfect-off", "Excellent + curve", "", 2);
+        Tile tTap = tile("Tap to Move", tapF, "tap-on", "tap-off", "tap the map to move", "", 2);
+        catchCard.addView(tileRow(tPerfect, tTap), lp(MATCH, WRAP, 12, 0));
+        content.addView(catchCard, lp(MATCH, WRAP, 12, 0));
 
-        // App 1.4: the alerts of the status notification (StatusService) can be switched off here.
-        content.addView(section("NOTIFICATIONS", null), sectionLp());
-        alertsTile = plainTile("Alerts", 4);
+        // ---- Gym Battle, its mode right under it (1.8; Benny 2026-11-19: "make an option to gym mode in order vs one by one")
+        LinearLayout gymCard = card();
+        gymTile = tile("Gym Battle", gymF, "gym-on", "gym-off", "", "", 3);
+        gymCard.addView(gymTile.box, lp(MATCH, WRAP, 0, 0));
+        gymCard.addView(label("MODE", null), labelLp());
+        gymModeBar = new Bar(gymModeF, new String[][]{{"In order", "0", "gym-order"}, {"One by one", "1", "gym-onebyone"}});
+        gymCard.addView(gymModeBar.view, lp(MATCH, WRAP, 0, 0));
+        gymCard.addView(gymModeBar.note, noteLp());
+        gymModeHint = text("", 12, DIMC, false);     // what the lit choice does
+        gymCard.addView(gymModeHint, noteLp());
+        content.addView(gymCard, lp(MATCH, WRAP, 12, 0));
+
+        // ---- Rocket Battle, its options right under it (1.11; Benny 2026-12-04: "add this feature as a button within
+        // the autocatcher app. with options")
+        LinearLayout rocketCard = card();
+        rocketTile = tile("Rocket Battle", rocketF, "rocket-on", "rocket-off", "", "", 4);
+        rocketCard.addView(rocketTile.box, lp(MATCH, WRAP, 0, 0));
+        rocketCard.addView(rocketOptions(), lp(MATCH, WRAP, 0, 0));
+        content.addView(rocketCard, lp(MATCH, WRAP, 12, 0));
+
+        // ---- the two one-off actions, each with its last result under it
+        LinearLayout actionCard = card();
+        actionCard.addView(actions(), lp(MATCH, WRAP, 0, 0));
+        content.addView(actionCard, lp(MATCH, WRAP, 12, 0));
+
+        // App 1.4: the alerts of the status notification (StatusService) can be switched off here. A tile of its own:
+        // it belongs to no feature above.
+        alertsTile = plainTile("Alerts", 4, false);
         alertsTile.box.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 tick(v);
                 onAlerts();
             }
         });
-        content.addView(alertsTile.box, lp(MATCH, WRAP, 0, 0));
+        content.addView(alertsTile.box, lp(MATCH, WRAP, 12, 0));
 
         content.addView(help(), lp(MATCH, WRAP, 12, 0));
 
@@ -1602,7 +1627,8 @@ final class Screen {
         boolean on = f.shown.equals("1");
         if (t.painted != (on ? 1 : 0)) {
             t.painted = on ? 1 : 0;
-            t.box.setBackground(on ? tappable(CARD_ON, GREEN, 16, 1.5f) : tappable(CARD, LINE, 16, 1f));
+            float r = t.inset ? 12 : 20;         // 1.12: set into a card = the well's fill and the smaller corners
+            t.box.setBackground(on ? tappable(CARD_ON, GREEN, r, 1.5f) : tappable(t.inset ? WELL : CARD, LINE, r, 1f));
             t.toggle.set(on);
         }
         String rest;
@@ -1642,7 +1668,7 @@ final class Screen {
         boolean start = b[3].equals("1");
         if (bothPainted != (start ? 1 : 0)) {
             bothPainted = start ? 1 : 0;
-            bothBtn.setBackground(start ? tappable(GREEN, 0, 14, 0f) : tappable(CARD, LINE, 14, 1f));
+            bothBtn.setBackground(start ? tappable(GREEN, 0, 12, 0f) : tappable(WELL, LINE, 12, 1f));
             bothBtn.setTextColor(start ? INK : TEXT);
         }
         if (!b[0].contentEquals(bothBtn.getText())) bothBtn.setText(b[0]);
@@ -1719,8 +1745,8 @@ final class Screen {
         int look = !allowed ? 2 : on ? 1 : 0;
         if (alertsTile.painted != look) {
             alertsTile.painted = look;
-            alertsTile.box.setBackground(look == 1 ? tappable(CARD_ON, GREEN, 16, 1.5f)
-                                       : look == 2 ? tappable(CARD, AMBER, 16, 1.5f) : tappable(CARD, LINE, 16, 1f));
+            alertsTile.box.setBackground(look == 1 ? tappable(CARD_ON, GREEN, 20, 1.5f)
+                                       : look == 2 ? tappable(CARD, AMBER, 20, 1.5f) : tappable(CARD, LINE, 20, 1f));
             alertsTile.toggle.set(look == 1);
         }
         if (look == 2)
@@ -1964,7 +1990,7 @@ final class Screen {
     }
 
     private View statusCard() {
-        LinearLayout card = box(CARD, LINE, 18, 14);
+        LinearLayout card = box(CARD, LINE, 20, 14);
         numbers = new LinearLayout(ctx);
         numbers.setOrientation(LinearLayout.VERTICAL);
 
@@ -2062,10 +2088,17 @@ final class Screen {
         return n;
     }
 
-    /** A section label in small yellow caps, with an optional small note at its right end. */
-    private View section(String name, TextView note) {
+    /** A card (1.12): everything of one feature sits in one. It takes no tap itself -- only the tiles, bars and buttons
+     *  in it do, so a finger that lands between two options switches nothing. */
+    private LinearLayout card() {
+        return box(CARD, LINE, 20, 10);
+    }
+
+    /** An option's label inside a card: small grey caps (yellow stays for what is chosen), with an optional small note
+     *  at its right end. */
+    private View label(String name, TextView note) {
         LinearLayout r = row();
-        TextView v = text(name, 11, YELLOW, true);
+        TextView v = text(name, 11, DIMC, true);
         v.setLetterSpacing(0.1f);
         v.setSingleLine(true);
         r.addView(v, new LinearLayout.LayoutParams(0, WRAP, 1f));
@@ -2073,15 +2106,15 @@ final class Screen {
         return r;
     }
 
-    private LinearLayout.LayoutParams sectionLp() {
+    private LinearLayout.LayoutParams labelLp() {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(MATCH, WRAP);
-        p.setMargins(dp(2), dp(14), dp(2), dp(7));
+        p.setMargins(dp(3), dp(12), dp(3), dp(6));
         return p;
     }
 
     /** One switch tile: tap anywhere on it. statusLines = how many lines its status may take before it is cut. */
     private Tile tile(String name, Flag f, String onVerb, String offVerb, String onText, String offText, int statusLines) {
-        final Tile t = plainTile(name, statusLines);
+        final Tile t = plainTile(name, statusLines, true);
         t.flag = f;
         t.onVerb = onVerb;
         t.offVerb = offVerb;
@@ -2098,9 +2131,10 @@ final class Screen {
     }
 
     /** The views of a switch tile: its name top-left, a switch top-right, one status line at the bottom. Whoever makes
-     *  it gives it its tap. */
-    private Tile plainTile(String name, int statusLines) {
+     *  it gives it its tap. inset = it is set into a card (every switch tile), not standing alone (Alerts). */
+    private Tile plainTile(String name, int statusLines, boolean inset) {
         Tile t = new Tile();
+        t.inset = inset;
         t.box = new LinearLayout(ctx);
         t.box.setOrientation(LinearLayout.VERTICAL);
         t.box.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -2137,15 +2171,15 @@ final class Screen {
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setBaselineAligned(false);
         LinearLayout.LayoutParams la = new LinearLayout.LayoutParams(0, MATCH, 1f);
-        la.setMargins(0, 0, dp(5), 0);
+        la.setMargins(0, 0, dp(4), 0);
         r.addView(a.box, la);
         LinearLayout.LayoutParams lb = new LinearLayout.LayoutParams(0, MATCH, 1f);
-        lb.setMargins(dp(5), 0, 0, 0);
+        lb.setMargins(dp(4), 0, 0, 0);
         r.addView(b.box, lb);
         return r;
     }
 
-    /** A segmented bar bound to one flag file (Berries, High stardust only): one rounded bar, equal segments, the chosen one
+    /** A segmented bar bound to one flag file (an option in a card): one rounded bar, equal segments, the chosen one
      *  filled yellow. It shows what the file really holds, so a value that is none of the segments lights none. Under
      *  it sits a note that only shows while a tap is being applied or when it did not take. */
     private final class Bar {
@@ -2161,7 +2195,7 @@ final class Screen {
             view = new LinearLayout(ctx);
             view.setOrientation(LinearLayout.HORIZONTAL);
             view.setPadding(dp(4), dp(4), dp(4), dp(4));
-            view.setBackground(rounded(CARD, LINE, 14, 1f));
+            view.setBackground(rounded(WELL, LINE, 12, 1f));
             btns = new TextView[opts.length];
             vals = new String[opts.length];
             for (int i = 0; i < opts.length; i++) {
@@ -2190,7 +2224,7 @@ final class Screen {
                 painted = sel;
                 for (int i = 0; i < btns.length; i++) {
                     boolean on = vals[i].equals(sel);
-                    btns[i].setBackground(on ? rounded(YELLOW, 0, 10, 0f) : tappable(Color.TRANSPARENT, 0, 10, 0f));
+                    btns[i].setBackground(on ? rounded(YELLOW, 0, 8, 0f) : tappable(Color.TRANSPARENT, 0, 8, 0f));
                     btns[i].setTextColor(on ? INK : DIMC);
                 }
             }
@@ -2206,14 +2240,14 @@ final class Screen {
         }
     }
 
-    /** The Rocket Battle options (1.11): one row that says what they are set to and folds them in or out, then a bar per
+    /** The Rocket Battle options (1.11; in the Rocket card since 1.12): one row that says what they are set to and folds them in or out, then a bar per
      *  option, each with one line that says what its lit choice does. Open or folded is remembered. */
     private View rocketOptions() {
         LinearLayout col = new LinearLayout(ctx);
         col.setOrientation(LinearLayout.VERTICAL);
 
         LinearLayout head = row();
-        head.setPadding(dp(3), dp(8), dp(3), dp(4));
+        head.setPadding(dp(3), dp(10), dp(3), dp(0));
         rocketSum = text("", 12, DIMC, false);
         rocketSum.setMaxLines(3);
         head.addView(rocketSum, new LinearLayout.LayoutParams(0, WRAP, 1f));
@@ -2234,18 +2268,18 @@ final class Screen {
         rTargetBar = new Bar(rTargetF, new String[][]{{"Everyone", "all", "rocket-target-all"},
                                                       {"Leaders only", "leaders", "rocket-target-leaders"},
                                                       {"Grunts only", "grunts", "rocket-target-grunts"}});
-        rTargetHint = rocketBar("ROCKET: WHO TO FIGHT", rTargetBar);
+        rTargetHint = rocketBar("WHO TO FIGHT", rTargetBar);
         rStopBar = new Bar(rStopF, new String[][]{{"Never", "0", "rocket-stop-0"}, {"1", "1", "rocket-stop-1"},
                                                   {"4", "4", "rocket-stop-4"}, {"10", "10", "rocket-stop-10"},
                                                   {"40", "40", "rocket-stop-40"}});
-        rStopHint = rocketBar("ROCKET: STOP AFTER", rStopBar);
+        rStopHint = rocketBar("STOP AFTER", rStopBar);
         rRangeBar = new Bar(rRangeF, new String[][]{{"No jumps", "0", "rocket-range-0"}, {"500 m", "500", "rocket-range-500"},
                                                     {"1 km", "1000", "rocket-range-1000"}, {"2.5 km", "2500", "rocket-range-2500"}});
-        rRangeHint = rocketBar("ROCKET: JUMPS", rRangeBar);
+        rRangeHint = rocketBar("JUMPS", rRangeBar);
         rBuddyBar = new Bar(rBuddyF, new String[][]{{"Buddy last", "1", "rocket-buddy-on"}, {"Three best", "0", "rocket-buddy-off"}});
-        rBuddyHint = rocketBar("ROCKET: TEAM", rBuddyBar);
+        rBuddyHint = rocketBar("TEAM", rBuddyBar);
         rQuickBar = new Bar(rQuickF, new String[][]{{"Quick", "1", "rocket-quick-on"}, {"Full", "0", "rocket-quick-off"}});
-        rQuickHint = rocketBar("ROCKET: CHARGED-MOVE MINIGAME", rQuickBar);
+        rQuickHint = rocketBar("CHARGED-MOVE MINIGAME", rQuickBar);
         col.addView(rocketBox, lp(MATCH, WRAP, 0, 0));
         showRocket(prefs.getBoolean(K_ROCKET_OPEN, true));
         return col;
@@ -2254,10 +2288,8 @@ final class Screen {
     static final String K_ROCKET_OPEN = "rocket_options_open";
 
     /** One Rocket option into the fold: its label, its bar, the applying / did-not-take note, and the hint (returned). */
-    private TextView rocketBar(String label, Bar bar) {
-        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(MATCH, WRAP);
-        sl.setMargins(dp(2), dp(10), dp(2), dp(6));
-        rocketBox.addView(section(label, null), sl);
+    private TextView rocketBar(String name, Bar bar) {
+        rocketBox.addView(label(name, null), labelLp());
         rocketBox.addView(bar.view, lp(MATCH, WRAP, 0, 0));
         rocketBox.addView(bar.note, noteLp());
         TextView hint = text("", 12, DIMC, false);
@@ -2283,7 +2315,7 @@ final class Screen {
     }
 
     private View tocCard() {
-        LinearLayout card = box(CARD, LINE, 16, 12);
+        LinearLayout card = box(WELL, LINE, 12, 12);
 
         tocRow1 = row();
         TextView name = text("Tag junk as I catch it", 14.5f, TEXT, false);
@@ -2426,15 +2458,15 @@ final class Screen {
         final String[][] items = {
             {"Reset counters", "The counters at the top keep counting through catcher updates and game restarts. Tap Reset counters twice to start them from 0; the time beside it says since when they count."},
             {"Start / Stop Catch + Spin", "One tap for both: switches Auto-Catch and Auto-Spin on, or both off. The two tiles below still work one by one."},
-            {"Auto-Catch", "Throws at Pokemon in range on its own."},
+            {"Auto-Catch", "Throws at Pokemon in range on its own. What it catches and what it feeds is set right under it: High stardust only and Berries."},
             {"Auto-Spin", "Spins stops as you pass them. Skips ones already spun or cooling down."},
-            {"Perfect Throw", "Every throw scores Excellent + curveball, including the ones you throw by hand."},
-            {"Tap to Move", "Tap a spot on the map to move there, so you can reach things that are out of range."},
-            {"Gym Battle", "A gym you open is battled until it is empty, then a shiny Gyarados goes in. An empty gym or a red gym with room gets one straight away. It never moves you to a gym. Runs on the phone."},
-            {"Rocket Battle", "Jumps to Team GO Rocket, picks the fastest team from your Pokemon, wins, catches the shadow Pokemon, and goes to the next one. Every action is made inside the game, never a screen tap. Its options sit right under it: who to fight (everyone, leaders only, grunts only), when to stop by itself, how far it may jump (No jumps = it never moves you), buddy last, and the quick minigame. It stops itself after two lost battles in a row. Giovanni is never fought. Gym Battle goes first: while Gym Battle is on, Rocket Battle waits. Runs on the phone."},
             {"High stardust only", "Catches only what pays more than a normal catch - evolved forms, bonus species and anything weather-boosted - plus every shiny. The list updates itself."},
             {"Berries", "What is fed before the throw. Pinap: a Pinap on every Pokemon. Razz: a Razz on the hard ones only. Both: Razz on the hard ones, Pinap on the rest. Never a Golden Razz or a Silver Pinap."},
-            {"Transfer on Catch", "Tags junk the moment you catch it, so less piles up for the cull. It only tags; it never releases anything. Its card shows on this screen once it is set up on the phone."},
+            {"Transfer on Catch", "Tags junk the moment you catch it, so less piles up for the cull. It only tags; it never releases anything. It shows in the Catch + Spin card once it is set up on the phone."},
+            {"Perfect Throw", "Every throw scores Excellent + curveball, including the ones you throw by hand."},
+            {"Tap to Move", "Tap a spot on the map to move there, so you can reach things that are out of range."},
+            {"Gym Battle", "A gym you open is battled until it is empty, then a shiny Gyarados goes in. An empty gym or a red gym with room gets one straight away. It never moves you to a gym. Its mode sits right under it: In order fights every defender, One by one beats the first one and battles again. Runs on the phone."},
+            {"Rocket Battle", "Jumps to Team GO Rocket, picks the fastest team from your Pokemon, wins, catches the shadow Pokemon, and goes to the next one. Every action is made inside the game, never a screen tap. Its options sit right under it: who to fight (everyone, leaders only, grunts only), when to stop by itself, how far it may jump (No jumps = it never moves you), buddy last, and the quick minigame. It stops itself after two lost battles in a row. Giovanni is never fought. Gym Battle goes first: while Gym Battle is on, Rocket Battle waits. Runs on the phone."},
             {"Catch Rewards", "Clears stacked Field Research reward encounters that piled up while your box was full. One run at a time: the button stays off until the run is done, and the catcher pauses for it. Switch Gym Battle and Rocket Battle off first."},
             {"Cull Now", "Runs one cull right on the phone (the PC can be off): it reads your bag and tags the Transfer pile. It only tags; you release by hand. Go back to Pokemon GO after the tap: it starts once the game is on screen, and a banner says when it runs and when it is done (stay in the game till then, about 3 minutes)."},
             {"In the notification shade", "While a switch is on, a notification shows the catch count and has Catch, Spin and Gym buttons, so you can flip them without leaving the game. It stays for 30 minutes after the last switch went off, so Catch on is still one pull-down away."},
