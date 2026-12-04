@@ -1,6 +1,6 @@
 {
 "about": "Base catch stardust of every species: 100 + pokemonSettings.encounter.bonusStardustCaptureReward, the highest of a species' forms. base = a normal catch (the most common value); the catcher's STARDUST ONLY switch (/data/local/tmp/pogo_dust.on) catches only species above it. Written by catch_dust_table.py --update, which runs by itself: never edited by hand. Rows: [dex, name, stardust].",
-"batch": 1794878074575,
+"batch": 1796368219694,
 "base": 100,
 "species": 1024,
 "levels": {"100": 548, "300": 343, "500": 113, "700": 4, "750": 5, "800": 2, "950": 4, "1000": 3, "1200": 1, "2100": 1},
