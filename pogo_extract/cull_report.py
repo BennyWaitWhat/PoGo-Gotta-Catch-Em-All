@@ -1590,7 +1590,7 @@ JOB_NAME = {'battlers': 'Battlers', 'trophies': 'Trophies', 'pokedex': 'Pokedex'
 # built it, then the rule change (the same as replaying the old rules on the new bag)
 JOB_STEPS = (('reread', 're-read data'), ('power-up', 'your power-ups'), ('evolve', 'your evolutions'),
              ('standout', 'your standout catches'), ('catch', 'your catches'), ('build', 'your trades and new builds'),
-             ('release', 'your releases'), ('cull', "the cull's pile"), ('rule', 'the rule change'))
+             ('release', 'your releases'), ('cull', "the cull's pile"), ('rule', 'a rule or ranking change'))     # (2026-12-04) a pvpoke re-rank moves copies the same way
 JOB_YOURS, JOB_ROUTINE = ('power-up', 'evolve', 'build', 'release'), ('reread', 'catch', 'cull')
 # the routine chart's memory before an account has JOB_SERIES_MIN passes of its own: the backtest's 119 recorded passes with a
 # size, 10-29 -> 11-16 -- the copies that arrived or changed in them, each job's routine (gains, losses) summed over them, and
@@ -2078,7 +2078,7 @@ def job_lines(res, chart, name, walks, show=3):
         lg, ll = job_ucl(ug, sg, n), job_ucl(ul, sl, n)
         moved = {st for (_s0, a), (st, b) in steps if a[j] is not b[j] and a[j] != b[j]}
         why = ((['your doing'] if moved.intersection(JOB_YOURS) else []) + (['a standout catch'] if 'standout' in moved else [])
-               + (['a rule change'] if 'rule' in moved else []))
+               + (['a rule or ranking change'] if 'rule' in moved else []))
         if v['rg'] > lg:
             why.append('unusual: %d gained, %s' % (v['rg'], usual(lg)))
         if v['rl'] > ll:
@@ -2402,7 +2402,7 @@ def _job_selftest():
     assert ln[4] == '- Routine, inside its normal range: Battlers +0, Trophies +0.', ln[4]
     assert '(your doing; unusual: 1 lost, normal is none for 2 new or changed Pokemon)' in job_lines(r2, tight, name, '10:00 -> 10:05')[3]
     l3 = job_lines(r3, wide, name, '10:00 -> 10:05')
-    assert l3[0] == head + 'No: Pokedex -3 (walk 10:00 -> 10:05).' and l3[1].startswith('- **Pokedex -3: real** (a rule change): the rule change -3 -- lost '), l3
+    assert l3[0] == head + 'No: Pokedex -3 (walk 10:00 -> 10:05).' and l3[1].startswith('- **Pokedex -3: real** (a rule or ranking change): a rule or ranking change -3 -- lost '), l3
     r5 = run(bag(a1), bag(a1, b2))                       # a catch the cull keeps: routine, unless the chart says it never happens
     assert job_lines(r5, wide, name, '10:00 -> 10:05')[0].startswith(head + 'Nothing real changed') and r5['jobs']['pokedex']['rg'] == 3
     l5 = job_lines(r5, tight, name, '10:00 -> 10:05')
