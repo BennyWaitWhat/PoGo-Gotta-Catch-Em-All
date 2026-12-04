@@ -80,8 +80,8 @@ Termux's own context, which is what the switch uses. A new runner file is picked
   opponent on the field (`pick_order`: the buddy only when it is clearly better), and the JS calls that reserve's own
   `SwapButtonVNext.Swap()` in the game's prompt (`CombatVNextSwapPromptWidget`), every 0.7 s until it is out.
 - **The minigame cut saves nothing.** tap -> fight per charged move: 10.0 s with the cut (8 of 8 that day, 47 of 47 on
-  12-03), 9.0 s with the full minigame (2 of 2, after Benny tapped Full at 10:31). Battles: 64 s on average cut (7),
-  59 s full (10). Full is the one to use; "Quick" is at best cosmetic.
+  12-03), 9.0-9.2 s with the full minigame (4 of 4, after Benny tapped Full at 10:31). Battles: 64 s on average cut (7),
+  59 s full (10). Full is the one to use: "Quick" costs about 1 s per charged move.
 - **The energy bar filling almost twice is by design**: a charged move stops all attacks for 10 s, so when the fast move
   alone finishes the opponent sooner the energy is kept for the next one; a full bar is never left unused.
 - Charged taps during our own charged move's animation were lost (3 per move) and reset the tap -> fight clock: none now.
