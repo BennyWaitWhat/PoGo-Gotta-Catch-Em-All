@@ -220,4 +220,69 @@ function withFields(api) {
   api.set('MLAST', NOW - 31 * 60000);
   check('no Mighty for 30 min: the old order is back', [api.call('mightyAround'), three()], [false, [2, 3, 701]]);
 }
+// 10. ONE THROW AT A TIME (2026-12-04): the loop threw at every ready encounter in one pass; the second throw of a same-tick
+//     pair came back 'fled' 58.7% of the time (1,980 throws), a throw sent alone 4.4% (52,356)
+{
+  const api = load();
+  api.set('CFG.throwGapMs', 300);
+  check('nothing thrown yet: clear', api.call('throwClear', NOW), true);
+  api.set('LASTTHROW', NOW - 100);
+  check('100 ms after a throw: wait', api.call('throwClear', NOW), false);
+  api.set('LASTTHROW', NOW - 400); api.set('E', { a: { st: 'thrown', tThrow: NOW - 400 } });
+  check('400 ms after, no answer yet: wait', api.call('throwClear', NOW), false);
+  api.set('E', { a: { st: 'ready' } });
+  check('400 ms after, answered: clear', api.call('throwClear', NOW), true);
+  api.set('LASTTHROW', NOW - 1600); api.set('E', { a: { st: 'thrown', tThrow: NOW - 1600 } });
+  check('an answer 1.6 s late holds nothing', api.call('throwClear', NOW), true);
+  api.set('CFG.throwGapMs', 0); api.set('LASTTHROW', NOW); api.set('E', { a: { st: 'thrown', tThrow: NOW } });
+  check('0 = the old behaviour: never waits', api.call('throwClear', NOW), true);
+}
+{
+  // the real catchTick with three encounters whose replies all arrived: how many throws leave per tick?
+  const drive = (gap) => {
+    const api = load();
+    const ball = { add: () => ({ writeS32() {}, writeFloat() {}, writeU8() {} }) };
+    api.set('walk', () => {}); api.set('myPos', () => null); api.set('il', () => ({ newObject: () => ball }));
+    api.set('K', { PokeballThrow: 1 }); api.set('method', () => 1); api.set('call', () => NUL); api.set('LASTOK', true);
+    api.set('CFG.throwGapMs', gap); api.set('CFG.pinap', false); api.set('CFG.razz', false);
+    api.set('ITEMC', { 1: 100, 2: 20, 3: 20, 7: 0, 701: 0, 705: 0 });
+    const mk = () => ({ st: 'ready', due: NOW - 1, att: 0, pid: 16, cls: 'WildMapPokemon', probs: { 1: 0.5, 2: 0.6, 3: 0.7 } });
+    api.set('E', { a: mk(), b: mk(), c: mk() }); api.set('LIVE', { a: {}, b: {}, c: {} });
+    const thrown = () => Object.keys(api.get('E')).filter((k) => api.get('E')[k].st === 'thrown').join('');
+    const seen = [];
+    for (const t of [0, 100, 400, 500, 1600, 2000, 3200]) {   // nothing ever answers: THROW_AIR_MS lets the queue move on
+      api.set('LASTWALK', 0); api.call('catchTick', NOW + t); seen.push(thrown());
+    }
+    return [seen, api.get('ST').thrown, api.get('REQQ').length];
+  };
+  check('gap 0: all three leave in one tick (the old loop)', drive(0), [['abc', 'abc', 'abc', 'abc', 'abc', 'abc', 'abc'], 3, 3]);
+  check('gap 300: one per tick, the next only when the air is clear', drive(300), [['a', 'a', 'a', 'a', 'ab', 'ab', 'abc'], 3, 3]);
+}
+{
+  // ... and with answers coming back in 150 ms: three throws, 300 ms apart
+  const api = load();
+  const ball = { add: () => ({ writeS32() {}, writeFloat() {}, writeU8() {} }) };
+  api.set('walk', () => {}); api.set('myPos', () => null); api.set('il', () => ({ newObject: () => ball }));
+  api.set('K', { PokeballThrow: 1 }); api.set('method', () => 1); api.set('call', () => NUL); api.set('LASTOK', true);
+  api.set('CFG.throwGapMs', 300); api.set('CFG.pinap', false); api.set('CFG.razz', false);
+  api.set('ITEMC', { 1: 100, 2: 20, 3: 20, 7: 0, 701: 0, 705: 0 });
+  api.set('outcome', (e) => { e.st = 'done'; });   // the answer's own handling is not what is tested here
+  const mk = () => ({ st: 'ready', due: NOW - 1, att: 0, pid: 16, cls: 'WildMapPokemon', probs: { 1: 0.5, 2: 0.6, 3: 0.7 } });
+  api.set('E', { a: mk(), b: mk(), c: mk() }); api.set('LIVE', { a: {}, b: {}, c: {} });
+  const times = {};
+  for (let t = 0; t <= 1200; t += 50) {
+    const E = api.get('E');
+    for (const k of Object.keys(E)) if (E[k].st === 'thrown' && NOW + t - E[k].tThrow >= 150) api.get('RES')[k] = { st: 1, t: NOW + t };
+    api.set('LASTWALK', 0); api.call('catchTick', NOW + t);
+    for (const k of Object.keys(E)) if (E[k].tThrow && times[k] === undefined) times[k] = E[k].tThrow - NOW;
+  }
+  check('answers in 150 ms: thrown at 0, 300, 600 ms', times, { a: 0, b: 300, c: 600 });
+}
+// 11. the spawn record carries the gap it was handled under
+{
+  const api = load();
+  api.set('CFG.throwGapMs', 300);
+  api.call('ledgerEnd', { pid: 16, cls: 'WildMapPokemon', t0: NOW - 900, seen: NOW, att: 1, opens: 1, ball: 1, probs: { 1: 0.5 } }, '77', 'caught', NOW);
+  check('record: tg', api.get('OUT.led')[0].tg, 300);
+}
 process.exit(failed ? 1 : 0);

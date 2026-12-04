@@ -151,6 +151,18 @@ CFG = {
     "abBlockS": 300, "abKey": "", "abArms": [150, 1000], "order": "fifo",
     "nearWait": 0, "nearM": 55,   # NEAR-WAIT (JS closingIn): hold a first throw while still > nearM m away and closing in, <= nearWait ms
     "readyMs": 150,               # encounter reply -> first throw (was the JS constant READY_MS)
+    # ONE THROW AT A TIME (Benny 2026-12-04, on a Catch + Spin grind: "watch everything, learning more about everything, and
+    # make improvements"). Four weeks of the ledger, 56,175 first throws (Snorlax left out: the one species that really
+    # breaks out): a throw sent ALONE fled 4.4% (52,356); the SECOND of two sent in the same tick fled 58.7% (1,980) and the
+    # first of such a pair 14.8% (1,839) -- on every one of 22 days, for wild and lure spawns, for easy targets, 10+ minutes
+    # away from any jump. By the gap to the throw before: 0-60 ms 65.9%, 60-150 ms 34.2%, 150-300 ms 11.6%, 300-600 ms 4%,
+    # 2 s+ 2.1%. The logged odds do not move it (6.3-7.1% fled in every band): these are the server's rejects
+    # (pogo_extract/system/analysis/catch_flee_reference.md), not break-outs. The same-tick groups alone cost 1,266 of the
+    # 3,737 flees (34%). The loop threw at EVERY ready encounter in one pass. Now a throw goes out only when the throw
+    # before it is this many ms old AND has its answer (or is THROW_AIR_MS old). 0 = the old behaviour. Every spawn record
+    # carries it (tg), so tools/flee_report.py holds the before against the after. It costs no catches: 200 throws a minute
+    # still fit, the best minute ever was 66.
+    "throwGapMs": 300,
 }
 
 JS = r"""
@@ -290,7 +302,7 @@ function encOf(o) { var r = call(method(o, 'get_EncounterId', 0), o, []); return
 
 /* ---------------- state ---------------- */
 var K = {}, M = {}, OFF = {}, PBT_VT = false;
-var CFG = {catch: false, spin: false, tap: false, perfect: false, apples: false, appleSpecies: {}, openMs: 667, maxOpen: 6, nearWait: 0, nearM: 55, readyMs: 150, thresh: 0.28,
+var CFG = {catch: false, spin: false, tap: false, perfect: false, apples: false, appleSpecies: {}, openMs: 667, maxOpen: 6, nearWait: 0, nearM: 55, readyMs: 150, throwGapMs: 300, thresh: 0.28,
            ballOrder: [2, 1, 3], floors: {1: 5, 2: 5, 3: 5}, pinap: true, pinapFloor: 20, razz: true, razzFloor: 5, razzThresh: 0.45, mightyP: 0.02, mightyKeep: 30, mightyMin: 30,
            legendary: {}, priority: {}, order: 'fifo', skipSp: {}, peek: false, reserve: 0, mightyBalls: 30, skipWx: null};
 var S = {ready: false, stale: 'first attach', nextLookup: 0, tries: 0, msvc: NULL, ib: NULL, avatar: NULL, ps: NULL};
@@ -302,12 +314,12 @@ var CAM = {seen: {}, until: 0}, LASTVIS = 0, QUIET = 45000;
 var CAND = {msvc: [], ib: [], avatar: [], ps: []};   /* raw lookup hits: checked once on UnityMain, then discarded */
 var E = {}, NE = 0, DONE = {}, DONEQ = [], PEND = [], NWQ = [], RESP = {}, REQQ = [], RES = {};
 var ITEMC = {}, LASTWORK = 0, LASTWALK = 0, LASTOPEN = 0, LASTPOLL = 0, VIS = 0;
-var HOLD = 0, HOLDWHY = '', FLEESTREAK = 0, LASTCATCHMS = 0;
+var HOLD = 0, HOLDWHY = '', FLEESTREAK = 0, LASTCATCHMS = 0, LASTTHROW = 0;
 var ST = {caught: 0, fled: 0, esc: 0, miss: 0, err: 0, manual: 0, opened: 0, thrown: 0, dust: 0, candy: 0, xp: 0,
           fedPinap: 0, fedRazz: 0, holds: 0, skip: {}, errs: 0, mSeen: 0, mCaught: 0, mFled: 0, safari: 0, shiny: 0, peeked: 0, rep1: 0};
 var SPIN = {next: 0, total: 0, inRange: 0, cooling: 0, spins: 0, ok: 0, xp: 0, items: 0, fail: {}}, SPUN = {}, SPINF = {}, SPINM = {};
 var OUT = {log: [], done: [], tap: [], revealed: [], led: [], pos: []};
-var WALK_MS = 400, BERRY_MS = 800, RETHROW_MS = 900;   /* reply -> first throw = CFG.readyMs */
+var WALK_MS = 400, BERRY_MS = 800, RETHROW_MS = 900, THROW_AIR_MS = 1500;   /* reply -> first throw = CFG.readyMs; a throw with no answer stops holding the next one after THROW_AIR_MS */
 var WILD = 'WildMapPokemon', DISK = 'TroyDiskMapPlacePokemon', INCENSE = 'IncenseMapPokemon';
 var POLL_IDS = [1, 2, 3, 7, 701, 705];   /* 7 = GO Safari Ball (ITEM_WILD_BALL): event-only, thrown at Mighty Pokemon only */
 function log(s) { OUT.log.push(s); if (OUT.log.length > 200) OUT.log.shift(); }
@@ -595,7 +607,7 @@ function ledgerEnd(e, enc, why, now) {
                 lat: (e.lat !== null && e.lat !== undefined) ? +e.lat.toFixed(6) : null, lng: (e.lng !== null && e.lng !== undefined) ? +e.lng.toFixed(6) : null,
                 exp: e.exp || null, tx: e.tx || null, tth: e.tth, d0: e.d0, dT: e.dT === undefined ? null : e.dT, d1: (me && e.lat !== null) ? Math.round(meters(me.lat, me.lng, e.lat, e.lng)) : null,
                 tO: e.tO || null, tR: e.tR || null, rs: e.rs, tT: e.tT || null, tC: e.tC || null, n: e.att, opens: e.opens,
-                b: e.ball || null, pr: p, m: e.mighty ? 1 : 0, ord: CFG.order, om: CFG.openMs, nw: CFG.nearWait, nwt: e.nwait || 0, rm: CFG.readyMs, r: why, t1: now,
+                b: e.ball || null, pr: p, m: e.mighty ? 1 : 0, ord: CFG.order, om: CFG.openMs, nw: CFG.nearWait, nwt: e.nwait || 0, rm: CFG.readyMs, tg: CFG.throwGapMs, r: why, t1: now,
                 d: e.dust === undefined ? null : e.dust, sh: e.shiny ? 1 : 0, pk: e.peek ? 1 : 0,
                 wx: e.wx >= 0 ? e.wx : null});   /* d = the catch's stardust: the ball-saver plan reads it; wx = the reply's weather flag */
   } catch (x) { ST.errs++; }
@@ -604,7 +616,7 @@ function ledgerSaved(enc, pid, cls, now) {   /* a spawn the ball-saver left alon
   try {
     OUT.led.push({e: enc, id: pid, c: String(cls || '').replace('MapPokemon', '').replace('MapPlacePokemon', ''), sp: null, t0: now, ls: now, lat: null, lng: null,
                   exp: null, tx: null, tth: null, d0: null, dT: null, d1: null, tO: null, tR: null, rs: null, tT: null, tC: null, n: 0, opens: 0,
-                  b: null, pr: null, m: 0, ord: CFG.order, om: CFG.openMs, nw: CFG.nearWait, nwt: 0, rm: CFG.readyMs, r: 'ballsave', t1: now, d: null, sh: 0, pk: 0});
+                  b: null, pr: null, m: 0, ord: CFG.order, om: CFG.openMs, nw: CFG.nearWait, nwt: 0, rm: CFG.readyMs, tg: CFG.throwGapMs, r: 'ballsave', t1: now, d: null, sh: 0, pk: 0});
   } catch (x) { ST.errs++; }
 }
 /* DESPAWN-FIRST (an A/B arm, Benny 2026-11-07): open the queue soonest-to-despawn first. Under 1.5 s left (the median
@@ -732,6 +744,16 @@ function feed(e, o, item) {
   e.berry = item; if (ITEMC[item] > 0) ITEMC[item]--;
   if (item === 705) ST.fedPinap++; else ST.fedRazz++;
 }
+/* ONE THROW AT A TIME (2026-12-04; the numbers are at CFG throwGapMs in the Python above): the second of two throws sent in
+   the same tick came back 'fled' 58.7% of the time, a throw sent alone 4.4%. So a throw goes out only when the throw before
+   it is CFG.throwGapMs old and nothing younger than THROW_AIR_MS is still in the air. A throw whose answer never comes
+   (NORESULT after 10 s) holds the next one for THROW_AIR_MS only. */
+function throwClear(now) {
+  if (!(CFG.throwGapMs > 0)) return true;
+  if (now - LASTTHROW < CFG.throwGapMs) return false;
+  for (var k in E) if (E[k].st === 'thrown' && now - (E[k].tThrow || 0) < THROW_AIR_MS) return false;
+  return true;
+}
 function throwAt(e, enc, o, now) {
   var ball = pickBall(e.probs, e.prio, e.mighty, e.shiny);
   if (!ball) { e.st = 'ready'; e.due = now + 5000; bump(ST.skip, 'noballs'); return; }
@@ -744,7 +766,7 @@ function throwAt(e, enc, o, now) {
   /* results come back in send order; record OUR throw now (the request hook does not see background throws) */
   var last = REQQ[REQQ.length - 1];
   if (!(last && last.enc === enc && now - last.t < 1000)) { REQQ.push({enc: enc, t: now}); if (REQQ.length > 50) REQQ.shift(); }
-  e.st = 'thrown'; e.tThrow = now; e.att++; e.ball = ball; e.fedWith = e.berry; e.berry = 0; ST.thrown++;
+  e.st = 'thrown'; e.tThrow = now; LASTTHROW = now; e.att++; e.ball = ball; e.fedWith = e.berry; e.berry = 0; ST.thrown++;
   if (!e.tT) { e.tT = now; var mp = myPos(now); e.dT = (mp && e.lat !== null && e.lat !== undefined) ? Math.round(meters(mp.lat, mp.lng, e.lat, e.lng)) : null; }   /* avatar distance at the first throw */
   if (ITEMC[ball] > 0) ITEMC[ball]--;
 }
@@ -893,6 +915,7 @@ function catchTick(now) {
       o = LIVE[enc]; if (!o) continue;   /* not in this tick's list: try again next tick (walk() retires it after 6s) */
       if (CFG.nearWait && !e.tT && closingIn(e, now)) continue;   /* NEAR-WAIT (an A/B arm): see closingIn */
       if (e.st === 'ready') { var b = berryFor(e); if (b) { feed(e, o, b); e.st = 'fed'; e.due = now + BERRY_MS; continue; } }
+      if (!throwClear(now)) continue;   /* ONE THROW AT A TIME: this one goes on a later tick */
       throwAt(e, enc, o, now);
     }
   }
@@ -1509,7 +1532,7 @@ function pump(self) {
 
 function applyCfg(c) {
   if (!c) return;
-  ['catch', 'spin', 'tap', 'perfect', 'apples', 'openMs', 'maxOpen', 'nearWait', 'nearM', 'readyMs', 'thresh', 'ballOrder', 'pinap', 'pinapFloor', 'razz', 'razzFloor', 'razzThresh', 'order', 'mightyP', 'mightyKeep', 'mightyMin', 'peek', 'reserve', 'mightyBalls'].forEach(function (k) { if (c[k] !== undefined) CFG[k] = c[k]; });
+  ['catch', 'spin', 'tap', 'perfect', 'apples', 'openMs', 'maxOpen', 'nearWait', 'nearM', 'readyMs', 'throwGapMs', 'thresh', 'ballOrder', 'pinap', 'pinapFloor', 'razz', 'razzFloor', 'razzThresh', 'order', 'mightyP', 'mightyKeep', 'mightyMin', 'peek', 'reserve', 'mightyBalls'].forEach(function (k) { if (c[k] !== undefined) CFG[k] = c[k]; });
   if (c.floors) CFG.floors = {1: c.floors['1'], 2: c.floors['2'], 3: c.floors['3']};
   if (c.legendary) { CFG.legendary = {}; c.legendary.forEach(function (d) { CFG.legendary[d] = 1; }); }
   if (c.priority) { CFG.priority = {}; c.priority.forEach(function (d) { CFG.priority[d] = 1; }); }
